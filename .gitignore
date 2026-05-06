@@ -1,0 +1,48 @@
+# Data — 1.3GB of GDELT events + Delta tables (too large, not source code)
+data/
+spark_deployment/data/
+
+# Tool output
+graphify-out/
+
+# Empty placeholders
+Gold/
+current/
+current_checkpoint/
+scratch/
+
+# Private Claude Code config (local settings, agents, skills, commands)
+.claude/
+.claude-flow/
+
+# Private MCP server config
+.mcp.json
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/*.egg
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+logs/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db

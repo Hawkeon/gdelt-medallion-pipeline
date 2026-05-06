@@ -1,0 +1,48 @@
+assets:
+  bronze_masterfilelist:
+    path: "data/bronze/gdelt/masterfilelist.txt"
+    description: "Raw masterfilelist from GDELT"
+    format: "text"
+
+  bronze_gdelt_events_raw:
+    path: "data/bronze/gdelt/events/batch_ts={batch_ts}/"
+    description: "Raw downloaded batches (zip + csv)"
+    format: "csv"
+
+  bronze_gdelt_manifest:
+    path: "data/bronze/gdelt/manifest/"
+    description: "Manifest of downloaded batches"
+    format: "delta"
+    schema:
+      - name: batch_ts
+        type: long
+      - name: url
+        type: string
+      - name: file_size
+        type: long
+      - name: status
+        type: string
+      - name: downloaded_at
+        type: timestamp
+
+  silver_gdelt_events:
+    path: "data/silver/gdelt/events_delta"
+    description: "Cleaned and deduped events"
+    format: "delta"
+    partition_by: ["event_date"]
+    merge_key: "GlobalEventID"
+
+  silver_gdelt_events_bad_records:
+    path: "data/silver/gdelt/events_bad_records"
+    description: "Quarantined records failing schema checks"
+    format: "delta"
+
+  gold_dim_date:
+    path: "data/gold/dw/dim_date"
+    description: "Date dimension"
+    format: "delta"
+
+  gold_fact_events:
+    path: "data/gold/dw/fact_events"
+    description: "Events fact table"
+    format: "delta"

@@ -1,0 +1,181 @@
+services:
+  spark-master:
+    container_name: gdetl-spark-master
+    build:
+      context: ./build
+      dockerfile: Dockerfile
+    image: gdetl-spark-image
+    entrypoint: ["/entrypoint.sh", "master"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+    volumes:
+      - ./data:/opt/spark/data
+      - ./scripts:/opt/spark/spark-scripts
+      - ./apps:/opt/spark/apps
+      - ./build:/opt/spark/build
+      - ./conf/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf
+      - spark-logs:/opt/spark/spark-events
+    ports:
+      - "9090:8080"
+      - "7077:7077"
+      - "4060:4060"
+    networks:
+      - gdetl-shared-network
+
+  spark-history-server:
+    container_name: gdetl-spark-history
+    image: gdetl-spark-image
+    entrypoint: ["/entrypoint.sh", "history"]
+    depends_on:
+      - spark-master
+    volumes:
+      - spark-logs:/opt/spark/spark-events
+    ports:
+      - "18080:18080"
+    networks:
+      - gdetl-shared-network
+
+  spark-worker:
+    image: gdetl-spark-image
+    entrypoint: ["/entrypoint.sh", "worker"]
+    depends_on:
+      - spark-master
+    volumes:
+      - ./data:/opt/spark/data
+      - ./scripts:/opt/spark/spark-scripts
+      - ./apps:/opt/spark/apps
+      - ./build:/opt/spark/build
+      - spark-logs:/opt/spark/spark-events
+    environment:
+      SPARK_WORKER_CORES: ${SPARK_WORKER_CORES:-1}
+      SPARK_WORKER_MEMORY: ${SPARK_WORKER_MEMORY:-1g}
+    networks:
+      - gdetl-shared-network
+
+  # =====================
+  # Airflow Services
+  # =====================
+  airflow-postgres:
+    container_name: gdetl-airflow-postgres
+    image: postgres:15
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - airflow-postgres-data:/var/lib/postgresql/data
+    networks:
+      - gdetl-shared-network
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      retries: 5
+
+  airflow-init:
+    image: apache/airflow:2.8.0
+    container_name: gdetl-airflow-init
+    depends_on:
+      airflow-postgres:
+        condition: service_healthy
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-postgres/airflow
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: admin
+      _AIRFLOW_WWW_USER_PASSWORD: admin
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        airflow db migrate
+        airflow users create --username admin --password admin --firstname Admin --lastname User --role Admin --email admin@example.com || true
+    networks:
+      - gdetl-shared-network
+
+  airflow-webserver:
+    container_name: gdetl-airflow-webserver
+    image: apache/airflow:2.8.0
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-postgres/airflow
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "true"
+      AIRFLOW__WEBSERVER__SECRET_KEY: "gdetl-super-secret-key-change-me"
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./data:/opt/spark/data # Shared data access
+      - /var/run/docker.sock:/var/run/docker.sock # Docker socket to call docker exec
+    ports:
+      - "8080:8080"
+    command: webserver
+    networks:
+      - gdetl-shared-network
+    user: root # Required for Docker socket access
+
+  airflow-scheduler:
+    container_name: gdetl-airflow-scheduler
+    image: apache/airflow:2.8.0
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-postgres/airflow
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__WEBSERVER__SECRET_KEY: "gdetl-super-secret-key-change-me"
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./data:/opt/spark/data # Shared data access
+      - /var/run/docker.sock:/var/run/docker.sock # Docker socket to call docker exec
+    command: scheduler
+    networks:
+      - gdetl-shared-network
+    user: root # Required for Docker socket access
+
+  # =====================
+  # Analytics Services
+  # =====================
+  trino:
+    image: trinodb/trino:435
+    container_name: gdetl-trino
+    ports:
+      - "8089:8080"
+    volumes:
+      - ./conf/trino/etc/catalog/delta.properties:/etc/trino/catalog/delta.properties
+      - ./data:/opt/spark/data
+    networks:
+      - gdetl-shared-network
+
+  superset:
+    image: apache/superset:3.1.0rc1
+    container_name: gdetl-superset
+    ports:
+      - "8088:8088"
+    environment:
+      SUPERSET_SECRET_KEY: "your_secret_key_here"
+    volumes:
+      - ./conf/superset/superset-init.sh:/app/superset-init.sh
+    entrypoint:
+      [
+        "bash",
+        "-c",
+        "cat /app/superset-init.sh | sed 's/\\r$$//' > /tmp/superset-init.sh && bash /tmp/superset-init.sh",
+      ]
+    networks:
+      - gdetl-shared-network
+
+volumes:
+  spark-logs:
+  airflow-postgres-data:
+
+networks:
+  gdetl-shared-network:
+    external: true
+    name: gdetl-shared-network

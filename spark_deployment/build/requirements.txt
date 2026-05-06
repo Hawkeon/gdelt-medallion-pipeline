@@ -1,0 +1,9 @@
+ipython
+pandas
+pyarrow
+numpy
+pyspark==3.5.8
+requests
+confluent-kafka
+delta-spark==3.2.0
+python-dotenv
