@@ -8,54 +8,46 @@ GDELT monitors broadcast, print, and web news worldwide in 100+ languages and id
 
 ## Architecture
 
-```mermaid
-flow TB
-    GDELT["GDELT masterfilelist.txt<br/>15-min updates"]
+```
+GDELT masterfilelist.txt (15-min updates)
+          │
+          ▼
+┌─────────────────────────────────────────────┐
+│              BRONZE LAYER                   │
+│  fetch_master_file_list                     │
+│       │                                     │
+│  download_batch (Parallel Threads)          │
+│       │                                     │
+│  ManifestStore (Delta Table)                │
+│       │                                     │
+│  Raw CSV  ──►  data/bronze/                │
+└─────────────────────────────────────────────┘
+          │
+          ▼
+┌─────────────────────────────────────────────┐
+│              SILVER LAYER                    │
+│  Read CSV as Text                           │
+│       │                                     │
+│  Split by Tab / Count Columns               │
+│       ├──► QuarantineManager (bad records)  │
+│       └──► Apply Schema / Type Casting      │
+│                    │                        │
+│               Delta Merge (Upsert)           │
+│                    │                        │
+│  Silver Delta  ──►  data/silver/           │
+└─────────────────────────────────────────────┘
+          │
+          ▼
+┌─────────────────────────────────────────────┐
+│               GOLD LAYER                     │
+│         build_star_schema                    │
+│    ┌──────────┼──────────┐                   │
+│    ▼          ▼          ▼                   │
+│ fact_events  dim_actor  dim_geography        │
+│  (measures)  (actors)   (geo)               │
+└─────────────────────────────────────────────┘
 
-    subgraph Bronze["Bronze Layer"]
-        FETCH["fetch_master_file_list"]
-        DOWNLOAD["download_batch<br/>Parallel Threads"]
-        MANIFEST["ManifestStore<br/>Delta Table"]
-        RAW["Raw CSV<br/>data/bronze/"]
-    end
-
-    subgraph Silver["Silver Layer"]
-        READ["Read CSV as Text"]
-        SPLIT["Split by Tab<br/>Count Columns"]
-        QUAR["QuarantineManager<br/>Bad Records"]
-        SCHEMA["Apply Schema<br/>Type Casting"]
-        MERGE["Delta Merge<br/>Upsert"]
-        SIL["Silver Delta<br/>data/silver/"]
-    end
-
-    subgraph Gold["Gold Layer"]
-        STAR["build_star_schema"]
-        FACT["fact_events<br/>Measures"]
-        DIM_A["dim_actor<br/>Actor Dimensions"]
-        DIM_G["dim_geography<br/>Geo Dimensions"]
-    end
-
-    subgraph Orchestration["Airflow"]
-        DAG["gdelt_incremental_pipeline<br/>TaskGroups"]
-    end
-
-    GDELT --> FETCH
-    FETCH --> MANIFEST
-    MANIFEST --> DOWNLOAD
-    DOWNLOAD --> RAW
-    RAW --> READ
-    READ --> SPLIT
-    SPLIT --> QUAR
-    SPLIT --> SCHEMA
-    SCHEMA --> MERGE
-    MERGE --> SIL
-    SIL --> STAR
-    STAR --> FACT
-    STAR --> DIM_A
-    STAR --> DIM_G
-    DAG --> Bronze
-    DAG --> Silver
-    DAG --> Gold
+Airflow DAG orchestrates Bronze → Silver → Gold
 ```
 
 ## Tech Stack
