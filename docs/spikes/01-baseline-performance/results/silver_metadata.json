@@ -1,0 +1,10 @@
+{
+  "path": "spark_deployment/data/silver/gdelt/events_delta",
+  "rows_logical": 52257,
+  "columns": 63,
+  "version": 57,
+  "logical_files_current_version": 1,
+  "physical_parquet_files_on_disk": 58,
+  "physical_rows_including_stale_versions": 189302,
+  "noted": "physical>logical rows because old file versions were never vacuumed"
+}

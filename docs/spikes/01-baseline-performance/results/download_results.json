@@ -1,0 +1,1580 @@
+{
+  "day": "20260825",
+  "fetched_at_utc": "2026-08-26T09:11:42.186503+00:00",
+  "passes": [
+    {
+      "summary": {
+        "mode": "fresh",
+        "slots": 96,
+        "ok": 96,
+        "failed": 0,
+        "total_wall_clock_s": 95.02,
+        "total_bytes": 6967611,
+        "throughput_MB_s": 0.073,
+        "per_file_s_min": 0.286,
+        "per_file_s_max": 3.088,
+        "per_file_s_avg": 0.99,
+        "per_file_s_p50": 0.882,
+        "per_file_s_p95": 1.763,
+        "per_file_s_p99": 2.399
+      },
+      "records": [
+        {
+          "mode": "fresh",
+          "i": 0,
+          "batch_ts": 20260825000000,
+          "bytes": 124536,
+          "seconds": 1.2,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 1,
+          "batch_ts": 20260825001500,
+          "bytes": 91386,
+          "seconds": 1.163,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 2,
+          "batch_ts": 20260825003000,
+          "bytes": 90011,
+          "seconds": 0.848,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 3,
+          "batch_ts": 20260825004500,
+          "bytes": 80125,
+          "seconds": 1.346,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 4,
+          "batch_ts": 20260825010000,
+          "bytes": 71294,
+          "seconds": 1.243,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 5,
+          "batch_ts": 20260825011500,
+          "bytes": 66521,
+          "seconds": 1.626,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 6,
+          "batch_ts": 20260825013000,
+          "bytes": 77235,
+          "seconds": 1.891,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 7,
+          "batch_ts": 20260825014500,
+          "bytes": 99643,
+          "seconds": 1.185,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 8,
+          "batch_ts": 20260825020000,
+          "bytes": 63718,
+          "seconds": 0.636,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 9,
+          "batch_ts": 20260825021500,
+          "bytes": 68976,
+          "seconds": 0.917,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 10,
+          "batch_ts": 20260825023000,
+          "bytes": 73532,
+          "seconds": 1.741,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 11,
+          "batch_ts": 20260825024500,
+          "bytes": 49768,
+          "seconds": 0.803,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 12,
+          "batch_ts": 20260825030000,
+          "bytes": 58517,
+          "seconds": 0.72,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 13,
+          "batch_ts": 20260825031500,
+          "bytes": 41115,
+          "seconds": 0.654,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 14,
+          "batch_ts": 20260825033000,
+          "bytes": 37205,
+          "seconds": 0.614,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 15,
+          "batch_ts": 20260825034500,
+          "bytes": 41030,
+          "seconds": 0.71,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 16,
+          "batch_ts": 20260825040000,
+          "bytes": 59775,
+          "seconds": 1.259,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 17,
+          "batch_ts": 20260825041500,
+          "bytes": 32967,
+          "seconds": 0.88,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 18,
+          "batch_ts": 20260825043000,
+          "bytes": 59929,
+          "seconds": 1.323,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 19,
+          "batch_ts": 20260825044500,
+          "bytes": 53627,
+          "seconds": 0.878,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 20,
+          "batch_ts": 20260825050000,
+          "bytes": 73353,
+          "seconds": 1.119,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 21,
+          "batch_ts": 20260825051500,
+          "bytes": 45944,
+          "seconds": 2.399,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 22,
+          "batch_ts": 20260825053000,
+          "bytes": 36057,
+          "seconds": 0.953,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 23,
+          "batch_ts": 20260825054500,
+          "bytes": 57168,
+          "seconds": 1.466,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 24,
+          "batch_ts": 20260825060000,
+          "bytes": 70367,
+          "seconds": 0.666,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 25,
+          "batch_ts": 20260825061500,
+          "bytes": 68516,
+          "seconds": 0.965,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 26,
+          "batch_ts": 20260825063000,
+          "bytes": 54398,
+          "seconds": 0.868,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 27,
+          "batch_ts": 20260825064500,
+          "bytes": 80941,
+          "seconds": 0.851,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 28,
+          "batch_ts": 20260825070000,
+          "bytes": 56613,
+          "seconds": 1.05,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 29,
+          "batch_ts": 20260825071500,
+          "bytes": 65909,
+          "seconds": 0.724,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 30,
+          "batch_ts": 20260825073000,
+          "bytes": 72655,
+          "seconds": 0.833,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 31,
+          "batch_ts": 20260825074500,
+          "bytes": 79193,
+          "seconds": 0.964,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 32,
+          "batch_ts": 20260825080000,
+          "bytes": 61599,
+          "seconds": 1.661,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 33,
+          "batch_ts": 20260825081500,
+          "bytes": 55849,
+          "seconds": 0.538,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 34,
+          "batch_ts": 20260825083000,
+          "bytes": 67185,
+          "seconds": 1.28,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 35,
+          "batch_ts": 20260825084500,
+          "bytes": 44788,
+          "seconds": 1.09,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 36,
+          "batch_ts": 20260825090000,
+          "bytes": 62032,
+          "seconds": 1.05,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 37,
+          "batch_ts": 20260825091500,
+          "bytes": 67507,
+          "seconds": 1.171,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 38,
+          "batch_ts": 20260825093000,
+          "bytes": 64414,
+          "seconds": 0.811,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 39,
+          "batch_ts": 20260825094500,
+          "bytes": 57377,
+          "seconds": 1.539,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 40,
+          "batch_ts": 20260825100000,
+          "bytes": 64063,
+          "seconds": 0.882,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 41,
+          "batch_ts": 20260825101500,
+          "bytes": 54712,
+          "seconds": 1.19,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 42,
+          "batch_ts": 20260825103000,
+          "bytes": 78272,
+          "seconds": 1.227,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 43,
+          "batch_ts": 20260825104500,
+          "bytes": 63050,
+          "seconds": 1.765,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 44,
+          "batch_ts": 20260825110000,
+          "bytes": 82356,
+          "seconds": 0.756,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 45,
+          "batch_ts": 20260825111500,
+          "bytes": 82017,
+          "seconds": 1.063,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 46,
+          "batch_ts": 20260825113000,
+          "bytes": 88719,
+          "seconds": 1.071,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 47,
+          "batch_ts": 20260825114500,
+          "bytes": 84575,
+          "seconds": 1.159,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 48,
+          "batch_ts": 20260825120000,
+          "bytes": 105184,
+          "seconds": 1.535,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 49,
+          "batch_ts": 20260825121500,
+          "bytes": 74570,
+          "seconds": 1.236,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 50,
+          "batch_ts": 20260825123000,
+          "bytes": 84436,
+          "seconds": 1.098,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 51,
+          "batch_ts": 20260825124500,
+          "bytes": 81233,
+          "seconds": 1.116,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 52,
+          "batch_ts": 20260825130000,
+          "bytes": 80411,
+          "seconds": 1.388,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 53,
+          "batch_ts": 20260825131500,
+          "bytes": 80536,
+          "seconds": 1.484,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 54,
+          "batch_ts": 20260825133000,
+          "bytes": 77914,
+          "seconds": 0.848,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 55,
+          "batch_ts": 20260825134500,
+          "bytes": 92195,
+          "seconds": 1.32,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 56,
+          "batch_ts": 20260825140000,
+          "bytes": 77396,
+          "seconds": 1.095,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 57,
+          "batch_ts": 20260825141500,
+          "bytes": 73526,
+          "seconds": 3.088,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 58,
+          "batch_ts": 20260825143000,
+          "bytes": 81541,
+          "seconds": 1.774,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 59,
+          "batch_ts": 20260825144500,
+          "bytes": 78768,
+          "seconds": 0.62,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 60,
+          "batch_ts": 20260825150000,
+          "bytes": 97437,
+          "seconds": 1.435,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 61,
+          "batch_ts": 20260825151500,
+          "bytes": 86494,
+          "seconds": 0.903,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 62,
+          "batch_ts": 20260825153000,
+          "bytes": 80155,
+          "seconds": 1.086,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 63,
+          "batch_ts": 20260825154500,
+          "bytes": 110316,
+          "seconds": 0.65,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 64,
+          "batch_ts": 20260825160000,
+          "bytes": 95067,
+          "seconds": 1.037,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 65,
+          "batch_ts": 20260825161500,
+          "bytes": 91796,
+          "seconds": 0.673,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 66,
+          "batch_ts": 20260825163000,
+          "bytes": 84919,
+          "seconds": 1.306,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 67,
+          "batch_ts": 20260825164500,
+          "bytes": 114097,
+          "seconds": 0.961,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 68,
+          "batch_ts": 20260825170000,
+          "bytes": 72476,
+          "seconds": 0.705,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 69,
+          "batch_ts": 20260825171500,
+          "bytes": 98694,
+          "seconds": 0.514,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 70,
+          "batch_ts": 20260825173000,
+          "bytes": 96620,
+          "seconds": 0.789,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 71,
+          "batch_ts": 20260825174500,
+          "bytes": 74786,
+          "seconds": 0.774,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 72,
+          "batch_ts": 20260825180000,
+          "bytes": 94543,
+          "seconds": 0.694,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 73,
+          "batch_ts": 20260825181500,
+          "bytes": 76661,
+          "seconds": 0.621,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 74,
+          "batch_ts": 20260825183000,
+          "bytes": 80595,
+          "seconds": 0.765,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 75,
+          "batch_ts": 20260825184500,
+          "bytes": 75031,
+          "seconds": 0.671,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 76,
+          "batch_ts": 20260825190000,
+          "bytes": 67836,
+          "seconds": 0.624,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 77,
+          "batch_ts": 20260825191500,
+          "bytes": 104079,
+          "seconds": 0.883,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 78,
+          "batch_ts": 20260825193000,
+          "bytes": 71565,
+          "seconds": 1.763,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 79,
+          "batch_ts": 20260825194500,
+          "bytes": 67432,
+          "seconds": 0.308,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 80,
+          "batch_ts": 20260825200000,
+          "bytes": 71191,
+          "seconds": 0.504,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 81,
+          "batch_ts": 20260825201500,
+          "bytes": 99171,
+          "seconds": 0.519,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 82,
+          "batch_ts": 20260825203000,
+          "bytes": 103118,
+          "seconds": 0.638,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 83,
+          "batch_ts": 20260825204500,
+          "bytes": 79996,
+          "seconds": 0.63,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 84,
+          "batch_ts": 20260825210000,
+          "bytes": 70656,
+          "seconds": 0.41,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 85,
+          "batch_ts": 20260825211500,
+          "bytes": 85649,
+          "seconds": 0.43,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 86,
+          "batch_ts": 20260825213000,
+          "bytes": 45698,
+          "seconds": 0.608,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 87,
+          "batch_ts": 20260825214500,
+          "bytes": 74180,
+          "seconds": 0.411,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 88,
+          "batch_ts": 20260825220000,
+          "bytes": 63294,
+          "seconds": 0.853,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 89,
+          "batch_ts": 20260825221500,
+          "bytes": 53603,
+          "seconds": 0.783,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 90,
+          "batch_ts": 20260825223000,
+          "bytes": 54285,
+          "seconds": 0.842,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 91,
+          "batch_ts": 20260825224500,
+          "bytes": 58094,
+          "seconds": 0.372,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 92,
+          "batch_ts": 20260825230000,
+          "bytes": 52185,
+          "seconds": 0.471,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 93,
+          "batch_ts": 20260825231500,
+          "bytes": 51456,
+          "seconds": 0.399,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 94,
+          "batch_ts": 20260825233000,
+          "bytes": 47173,
+          "seconds": 0.346,
+          "ok": true
+        },
+        {
+          "mode": "fresh",
+          "i": 95,
+          "batch_ts": 20260825234500,
+          "bytes": 49014,
+          "seconds": 0.286,
+          "ok": true
+        }
+      ]
+    },
+    {
+      "summary": {
+        "mode": "shared",
+        "slots": 96,
+        "ok": 96,
+        "failed": 0,
+        "total_wall_clock_s": 37.62,
+        "total_bytes": 6967611,
+        "throughput_MB_s": 0.185,
+        "per_file_s_min": 0.122,
+        "per_file_s_max": 1.663,
+        "per_file_s_avg": 0.392,
+        "per_file_s_p50": 0.359,
+        "per_file_s_p95": 0.863,
+        "per_file_s_p99": 1.004
+      },
+      "records": [
+        {
+          "mode": "shared",
+          "i": 0,
+          "batch_ts": 20260825000000,
+          "bytes": 124536,
+          "seconds": 0.498,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 1,
+          "batch_ts": 20260825001500,
+          "bytes": 91386,
+          "seconds": 0.761,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 2,
+          "batch_ts": 20260825003000,
+          "bytes": 90011,
+          "seconds": 0.376,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 3,
+          "batch_ts": 20260825004500,
+          "bytes": 80125,
+          "seconds": 0.38,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 4,
+          "batch_ts": 20260825010000,
+          "bytes": 71294,
+          "seconds": 0.33,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 5,
+          "batch_ts": 20260825011500,
+          "bytes": 66521,
+          "seconds": 0.35,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 6,
+          "batch_ts": 20260825013000,
+          "bytes": 77235,
+          "seconds": 0.348,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 7,
+          "batch_ts": 20260825014500,
+          "bytes": 99643,
+          "seconds": 0.439,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 8,
+          "batch_ts": 20260825020000,
+          "bytes": 63718,
+          "seconds": 0.312,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 9,
+          "batch_ts": 20260825021500,
+          "bytes": 68976,
+          "seconds": 0.438,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 10,
+          "batch_ts": 20260825023000,
+          "bytes": 73532,
+          "seconds": 0.385,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 11,
+          "batch_ts": 20260825024500,
+          "bytes": 49768,
+          "seconds": 0.307,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 12,
+          "batch_ts": 20260825030000,
+          "bytes": 58517,
+          "seconds": 0.366,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 13,
+          "batch_ts": 20260825031500,
+          "bytes": 41115,
+          "seconds": 0.341,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 14,
+          "batch_ts": 20260825033000,
+          "bytes": 37205,
+          "seconds": 0.341,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 15,
+          "batch_ts": 20260825034500,
+          "bytes": 41030,
+          "seconds": 0.296,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 16,
+          "batch_ts": 20260825040000,
+          "bytes": 59775,
+          "seconds": 0.37,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 17,
+          "batch_ts": 20260825041500,
+          "bytes": 32967,
+          "seconds": 0.156,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 18,
+          "batch_ts": 20260825043000,
+          "bytes": 59929,
+          "seconds": 0.212,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 19,
+          "batch_ts": 20260825044500,
+          "bytes": 53627,
+          "seconds": 0.178,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 20,
+          "batch_ts": 20260825050000,
+          "bytes": 73353,
+          "seconds": 0.136,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 21,
+          "batch_ts": 20260825051500,
+          "bytes": 45944,
+          "seconds": 0.124,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 22,
+          "batch_ts": 20260825053000,
+          "bytes": 36057,
+          "seconds": 0.168,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 23,
+          "batch_ts": 20260825054500,
+          "bytes": 57168,
+          "seconds": 0.227,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 24,
+          "batch_ts": 20260825060000,
+          "bytes": 70367,
+          "seconds": 0.211,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 25,
+          "batch_ts": 20260825061500,
+          "bytes": 68516,
+          "seconds": 0.204,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 26,
+          "batch_ts": 20260825063000,
+          "bytes": 54398,
+          "seconds": 0.213,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 27,
+          "batch_ts": 20260825064500,
+          "bytes": 80941,
+          "seconds": 0.229,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 28,
+          "batch_ts": 20260825070000,
+          "bytes": 56613,
+          "seconds": 0.205,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 29,
+          "batch_ts": 20260825071500,
+          "bytes": 65909,
+          "seconds": 0.227,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 30,
+          "batch_ts": 20260825073000,
+          "bytes": 72655,
+          "seconds": 0.224,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 31,
+          "batch_ts": 20260825074500,
+          "bytes": 79193,
+          "seconds": 0.287,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 32,
+          "batch_ts": 20260825080000,
+          "bytes": 61599,
+          "seconds": 0.18,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 33,
+          "batch_ts": 20260825081500,
+          "bytes": 55849,
+          "seconds": 0.183,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 34,
+          "batch_ts": 20260825083000,
+          "bytes": 67185,
+          "seconds": 0.14,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 35,
+          "batch_ts": 20260825084500,
+          "bytes": 44788,
+          "seconds": 0.236,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 36,
+          "batch_ts": 20260825090000,
+          "bytes": 62032,
+          "seconds": 0.164,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 37,
+          "batch_ts": 20260825091500,
+          "bytes": 67507,
+          "seconds": 0.209,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 38,
+          "batch_ts": 20260825093000,
+          "bytes": 64414,
+          "seconds": 0.128,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 39,
+          "batch_ts": 20260825094500,
+          "bytes": 57377,
+          "seconds": 0.122,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 40,
+          "batch_ts": 20260825100000,
+          "bytes": 64063,
+          "seconds": 0.439,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 41,
+          "batch_ts": 20260825101500,
+          "bytes": 54712,
+          "seconds": 0.146,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 42,
+          "batch_ts": 20260825103000,
+          "bytes": 78272,
+          "seconds": 0.191,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 43,
+          "batch_ts": 20260825104500,
+          "bytes": 63050,
+          "seconds": 0.2,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 44,
+          "batch_ts": 20260825110000,
+          "bytes": 82356,
+          "seconds": 0.909,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 45,
+          "batch_ts": 20260825111500,
+          "bytes": 82017,
+          "seconds": 0.146,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 46,
+          "batch_ts": 20260825113000,
+          "bytes": 88719,
+          "seconds": 0.164,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 47,
+          "batch_ts": 20260825114500,
+          "bytes": 84575,
+          "seconds": 0.156,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 48,
+          "batch_ts": 20260825120000,
+          "bytes": 105184,
+          "seconds": 0.359,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 49,
+          "batch_ts": 20260825121500,
+          "bytes": 74570,
+          "seconds": 0.209,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 50,
+          "batch_ts": 20260825123000,
+          "bytes": 84436,
+          "seconds": 0.279,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 51,
+          "batch_ts": 20260825124500,
+          "bytes": 81233,
+          "seconds": 0.365,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 52,
+          "batch_ts": 20260825130000,
+          "bytes": 80411,
+          "seconds": 0.514,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 53,
+          "batch_ts": 20260825131500,
+          "bytes": 80536,
+          "seconds": 0.247,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 54,
+          "batch_ts": 20260825133000,
+          "bytes": 77914,
+          "seconds": 0.451,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 55,
+          "batch_ts": 20260825134500,
+          "bytes": 92195,
+          "seconds": 0.266,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 56,
+          "batch_ts": 20260825140000,
+          "bytes": 77396,
+          "seconds": 0.235,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 57,
+          "batch_ts": 20260825141500,
+          "bytes": 73526,
+          "seconds": 0.323,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 58,
+          "batch_ts": 20260825143000,
+          "bytes": 81541,
+          "seconds": 0.387,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 59,
+          "batch_ts": 20260825144500,
+          "bytes": 78768,
+          "seconds": 0.637,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 60,
+          "batch_ts": 20260825150000,
+          "bytes": 97437,
+          "seconds": 0.416,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 61,
+          "batch_ts": 20260825151500,
+          "bytes": 86494,
+          "seconds": 0.54,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 62,
+          "batch_ts": 20260825153000,
+          "bytes": 80155,
+          "seconds": 0.465,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 63,
+          "batch_ts": 20260825154500,
+          "bytes": 110316,
+          "seconds": 0.482,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 64,
+          "batch_ts": 20260825160000,
+          "bytes": 95067,
+          "seconds": 0.412,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 65,
+          "batch_ts": 20260825161500,
+          "bytes": 91796,
+          "seconds": 0.466,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 66,
+          "batch_ts": 20260825163000,
+          "bytes": 84919,
+          "seconds": 0.483,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 67,
+          "batch_ts": 20260825164500,
+          "bytes": 114097,
+          "seconds": 1.004,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 68,
+          "batch_ts": 20260825170000,
+          "bytes": 72476,
+          "seconds": 0.656,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 69,
+          "batch_ts": 20260825171500,
+          "bytes": 98694,
+          "seconds": 1.663,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 70,
+          "batch_ts": 20260825173000,
+          "bytes": 96620,
+          "seconds": 0.906,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 71,
+          "batch_ts": 20260825174500,
+          "bytes": 74786,
+          "seconds": 0.644,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 72,
+          "batch_ts": 20260825180000,
+          "bytes": 94543,
+          "seconds": 0.863,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 73,
+          "batch_ts": 20260825181500,
+          "bytes": 76661,
+          "seconds": 0.531,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 74,
+          "batch_ts": 20260825183000,
+          "bytes": 80595,
+          "seconds": 0.455,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 75,
+          "batch_ts": 20260825184500,
+          "bytes": 75031,
+          "seconds": 0.424,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 76,
+          "batch_ts": 20260825190000,
+          "bytes": 67836,
+          "seconds": 0.379,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 77,
+          "batch_ts": 20260825191500,
+          "bytes": 104079,
+          "seconds": 0.596,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 78,
+          "batch_ts": 20260825193000,
+          "bytes": 71565,
+          "seconds": 0.454,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 79,
+          "batch_ts": 20260825194500,
+          "bytes": 67432,
+          "seconds": 0.407,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 80,
+          "batch_ts": 20260825200000,
+          "bytes": 71191,
+          "seconds": 0.553,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 81,
+          "batch_ts": 20260825201500,
+          "bytes": 99171,
+          "seconds": 0.498,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 82,
+          "batch_ts": 20260825203000,
+          "bytes": 103118,
+          "seconds": 0.579,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 83,
+          "batch_ts": 20260825204500,
+          "bytes": 79996,
+          "seconds": 0.486,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 84,
+          "batch_ts": 20260825210000,
+          "bytes": 70656,
+          "seconds": 0.373,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 85,
+          "batch_ts": 20260825211500,
+          "bytes": 85649,
+          "seconds": 0.502,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 86,
+          "batch_ts": 20260825213000,
+          "bytes": 45698,
+          "seconds": 0.329,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 87,
+          "batch_ts": 20260825214500,
+          "bytes": 74180,
+          "seconds": 1.0,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 88,
+          "batch_ts": 20260825220000,
+          "bytes": 63294,
+          "seconds": 0.394,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 89,
+          "batch_ts": 20260825221500,
+          "bytes": 53603,
+          "seconds": 0.34,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 90,
+          "batch_ts": 20260825223000,
+          "bytes": 54285,
+          "seconds": 0.33,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 91,
+          "batch_ts": 20260825224500,
+          "bytes": 58094,
+          "seconds": 0.314,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 92,
+          "batch_ts": 20260825230000,
+          "bytes": 52185,
+          "seconds": 0.405,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 93,
+          "batch_ts": 20260825231500,
+          "bytes": 51456,
+          "seconds": 0.672,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 94,
+          "batch_ts": 20260825233000,
+          "bytes": 47173,
+          "seconds": 0.51,
+          "ok": true
+        },
+        {
+          "mode": "shared",
+          "i": 95,
+          "batch_ts": 20260825234500,
+          "bytes": 49014,
+          "seconds": 0.457,
+          "ok": true
+        }
+      ]
+    }
+  ]
+}
