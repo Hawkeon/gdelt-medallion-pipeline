@@ -1,0 +1,80 @@
+# GDELT Pipeline Redesign Plans.md
+
+Created: 2026-08-26
+
+---
+
+## Phase 0: Foundation & Evidence
+
+Purpose: test infrastructure + baseline measurements + GDELT publication behavior study (evidence before design commitment)
+
+| Task | Description | DoD | Depends | Status |
+|------|-------------|-----|---------|--------|
+| 0.1 | [spike] Measure current bottleneck: download wall-clock for a 1-day backfill (current sequential loop), Silver MERGE vs APPEND cost | Measurement report (with numbers) exists in docs/spikes/ | - | cc:完了 [afd4011] |
+| 0.2a | masterfilelist snapshot collector: Airflow DAG saves a snapshot to Postgres every 15 min (no historical archive exists today — collection starts now) [tdd:required] | DAG runs on schedule; `masterfilelist_snapshots` accumulates rows over ≥7 days | 0.4 | cc:完了 (scheduled+manual runs success 2026-08-27; 7-day accumulation ongoing) |
+| 0.2b | [spike] Analyze snapshots: quantify slot gap rate, late-publish rate, md5 replacement rate; recommend `publish_grace_period` + `permanently_missing` threshold values | Report with the 3 metrics (numbers) + threshold recommendation exists in docs/spikes/ | 0.2a | cc:TODO |
+| 0.3 | pytest foundation: tests/{unit,integration,e2e,fixtures}, conftest (MinIO testcontainers fixture), ruff + coverage config (≥80%) | `pytest -q` is green, `--cov` report generates | - | cc:完了 |
+| 0.4 | Add Postgres service to docker-compose + schema migration skeleton (bronze_manifest / masterfilelist_snapshots / quarantine / pipeline_metrics) | `docker compose up -d` creates the 4 tables | - | cc:完了 |
+
+## Phase 1: Ingestion Architecture
+
+Purpose: eliminate sequential downloads; chunked parallel workers + manifest-driven state machine + idempotent writes
+
+| Task | Description | DoD | Depends | Status |
+|------|-------------|-----|---------|--------|
+| 1.1 | Manifest state machine in Postgres: unique `(batch_ts, source_md5)`, `revision` column, replacement transitions (`gold_built → replacement_detected → reprocess_required`). Never UPDATE md5 in place; all revisions kept, latest revision canonical [tdd:required] | Replacement flow test: md5 change on built batch creates new revision + reprocess state, history preserved | 0.4 | cc:TODO |
+| 1.2 | UTC 15-min slot generator (96 slots/day, DST-safe, boundary tests) [tdd:required] | Boundary tests pass (00/15/30/45, midnight rollover, DST boundary days) | - | cc:完了 |
+| 1.3 | masterfilelist fetcher: upsert into manifest + archive snapshot, detect md5 changes as replacement events [tdd:required] | Test detecting md5 replacement of same batch_ts passes | 1.1 | cc:TODO |
+| 1.4 | Download worker: `aiohttp` concurrency inside one chunk task, retry+timeout, distinguish 404=not-published vs 5xx=transient, md5 verify, write to `_pending/` then rename, slot states per grace-period policy (pending / late / permanently_missing) [tdd:required] | 404/5xx distinction, md5 mismatch, crash-recovery, and grace-period state transition tests pass | 1.1, 1.2, 1.3 | cc:TODO |
+| 1.5 | Airflow DAG: chunked dynamic task mapping (1 mapped task = 1 chunk of N slots; total HTTP parallelism = mapped_tasks × aiohttp_concurrency, both configurable). Single DAG, 2 modes (incremental/backfill, ADR-005 preserved). Backfill chunked (max_map_length guard) [tdd:required] | Chunking test verifies parallelism = mapped_tasks × concurrency; 2880-slot backfill completes chunked | 1.4 | cc:TODO |
+| 1.6 | MinIO bucket layout + lifecycle rules (`_pending/` purge 24h, bucket versioning enabled) [tdd:skip:config-only] | Buckets/rules exist after compose up | 0.4 | cc:TODO |
+| 1.7 | Status-invariant tests (MUST): `downloaded` ⟺ verified Bronze object exists; status committed only AFTER artifact verification — as executable tests, not docs [tdd:required] | Invariant tests fail when status is committed without a verified object | 1.1, 1.4 | cc:TODO |
+
+## Phase 2: Storage
+
+Purpose: object storage + table format; event-date partitioning + compaction + orphan cleanup
+
+| Task | Description | DoD | Depends | Status |
+|------|-------------|-----|---------|--------|
+| 2.0 | [spike][needs-spike] Storage decision benchmark: Iceberg (Lakekeeper) vs plain partitioned Parquet. Metrics: write time, query p50/p95, compressed data size, file count, metadata size, compaction time, operational component count. Result may conclude Parquet wins — decision follows the numbers | Report with full metric table + recommendation exists in docs/spikes/ | Phase 1 | cc:TODO |
+| 2.1 | Add Lakekeeper REST catalog service to compose (only if 2.0 picks Iceberg) [tdd:skip:config-only] | Table creation via pyiceberg through catalog works | 2.0 | cc:TODO |
+| 2.2 | Polars silverize + SchemaRegistry: registry-driven resolve (`schema_version, column_count, column_names, mapping, parser_mode`) — no scattered `if len(columns)` branches. TSV parse, cast, add event_date/ingest_ts/batch_ts/_row_hash [tdd:required] | Registry tests for 57/58/61/unknown column counts pass; unknown count resolves to quarantine+drift path | Phase 1 | cc:TODO |
+| 2.3 | Silver table: event_date partition, Arrow→append, manifest pre-filter idempotency. Assert analytical fingerprint (row_count, distinct GlobalEventID, sum(NumMentions), max(batch_ts)) identical across 3 reruns [tdd:required] | 3× rerun fingerprint identical; DuckDB read confirmed | 2.1, 2.2 | cc:TODO |
+| 2.4 | Gold star schema: dim_actor/dim_geography (current-state, NOT SCD2 — documented), fact_events with batch_ts + _row_hash lineage columns, event_date partitions. Idempotent rebuild asserted via fingerprint [tdd:required] | 3× rebuild fingerprint identical; dim key uniqueness tests pass | 2.3 | cc:TODO |
+| 2.5 | Maintenance job: rewrite_data_files (hourly) + snapshot expiration + delete_orphan_files. Replaces old gdelt_vacuum DAG [tdd:required] | Compaction reduces file count; orphan files left by a killed write get cleaned (tests verify) | 2.3, 2.4 | cc:TODO |
+
+## Phase 3: Data Quality
+
+Purpose: schema/row-count/duplicate validation + quarantine + lineage + metrics
+
+| Task | Description | DoD | Depends | Status |
+|------|-------------|-----|---------|--------|
+| 3.1 | quarantine table + writer with canonicalization contract: `_row_hash = SHA-256(UTF-8 fields joined by \x1f, null as \x00)`, never Python repr. Dedup `(batch_ts, _row_hash)`, hash persisted as column. Draft new ADR superseding ADR-007 [tdd:required] | Same bad row reprocessed 5× → quarantine count = 1; canonicalization test passes (whitespace variants hash distinctly per contract) | 1.1 | cc:TODO |
+| 3.2 | DQ checks: column-count schema validation, row-count bounds (1–500k per batch), within-batch duplicate detection, GlobalEventID duplicate-rate measurement (allowed rate pinned from measurement). Results recorded in manifest.dq_status [tdd:required] | Each check's pass/fail lands in dq_status (tests verify); duplicate-rate value documented | 2.2, 3.1 | cc:TODO |
+| 3.3 | Cross-batch duplicate audit query (post-silverize, threshold-based) [tdd:required] | Test detects intentionally injected duplicates | 2.3 | cc:TODO |
+| 3.4 | Pipeline metrics: freshness, drop rate, lag + download_bytes, download_duration, silver_row_count, gold_row_count, quarantine_row_count, schema_version — per stage per run, visible in Airflow UI [tdd:required] | Test verifies all metric fields recorded per run | 1.5, 3.2 | cc:TODO |
+| 3.5 | schema-drift auto-event: unknown column count → structured event + batch quarantine + pipeline continues (automates ADR-004 runbook) [tdd:required] | Unknown-col batch generates drift event while subsequent batches continue | 2.2, 3.1 | cc:TODO |
+
+## Phase 4: Consumption
+
+Purpose: DuckDB local analysis + gated Trino
+
+| Task | Description | DoD | Depends | Status |
+|------|-------------|-----|---------|--------|
+| 4.1 | [Required] DuckDB read path: iceberg extension (or read_parquet if 2.0 picks Parquet) + REST catalog ATTACH, sample queries, SETUP.md update [tdd:required] | DuckDB SELECT against silver/fact succeeds | 2.3 | cc:TODO |
+| 4.2 | [Required] Read parity test: DuckDB vs PyIceberg return same row count and same MAX(GlobalEventID) [tdd:required] | Parity test passes | 4.1 | cc:TODO |
+| 4.3 | [Recommended] Trino service (only if real multi-user BI demand exists; gate: confirm ≥2 concurrent analysts) [tdd:required] | Trino query returns same row count as DuckDB | 2.3 | cc:TODO |
+| 4.4 | [Optional] Document Spark big-compute connection steps (no code) [tdd:skip:docs-only] | Document exists | Phase 2 | cc:TODO |
+
+## Phase 5: Production Hardening
+
+Purpose: alerting, backfill, DR, retention, cutover
+
+| Task | Description | DoD | Depends | Status |
+|------|-------------|-----|---------|--------|
+| 5.1 | Alerting: freshness > 30 min or drop-rate spike → webhook (Slack etc.) [tdd:required] | Test verifies webhook fires on threshold breach | 3.4 | cc:TODO |
+| 5.2 | Backfill runbook + chunked bulk path operations doc [tdd:required] | 1-month backfill completes following documented procedure | 1.5 | cc:TODO |
+| 5.3 | [Recommended] DR: verify bucket versioning + snapshot restore drill. Recovery horizon = Bronze retention window (90 days); restore of older data explicitly unsupported [tdd:required] | Restore drill confirms row-count match; horizon documented | Phase 2 | cc:TODO |
+| 5.4 | Retention policy: raw zips 90 days (90-day immutable audit window), _pending 24h, snapshot expiration as lifecycle rules [tdd:skip:config-only] | Rules visible in MinIO console | 2.5 | cc:TODO |
+| 5.5 | Cutover: 7-day dual-run → parity_check.py fingerprint match (±0.1%) → switch → old Delta read-only 30 days [tdd:required] | parity_check matches within 0.1%; retention window documented | Phase 4, 3.4 | cc:TODO |
+| 5.6 | Docs: ADR-008 (Delta→Iceberg/Parquet replacement) / ADR-009 (manifest = checkpoint + replacement semantics) / ADR-010 (quarantine reinstated), README + SETUP update [tdd:skip:docs-only] | 3 ADRs added to docs/ARCHITECTURE.md; no contradictions with README | Phase 1 | cc:TODO |
