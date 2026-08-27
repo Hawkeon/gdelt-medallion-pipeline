@@ -1,32 +1,35 @@
+"""Path config for GDELT pipeline."""
 import os
 from dotenv import load_dotenv
 
-# Load .env file if present (does not override existing env vars)
 load_dotenv()
 
-# Base path for Spark inside the Docker container or local env
-# Allows swapping local `/opt/spark/data` for `s3a://my-bucket/data`
 DATA_BASE_PATH = os.getenv("GDELT_DATA_BASE_PATH", "/opt/spark/data")
 
 # Checkpoints
-BRONZE_CHECKPOINT_PATH = os.path.join(DATA_BASE_PATH, "checkpoint.json")
-SILVER_CHECKPOINT_PATH = os.path.join(DATA_BASE_PATH, "silver_checkpoint.json")
+BRONZE_CHECKPOINT_PATH = os.path.join(DATA_BASE_PATH, "bronze/checkpoint.json")
+SILVER_CHECKPOINT_PATH = os.path.join(DATA_BASE_PATH, "silver/checkpoint.json")
+GOLD_CHECKPOINT_PATH = os.path.join(DATA_BASE_PATH, "gold/checkpoint.json")
 
 # Bronze
-MANIFEST_PATH = os.path.join(DATA_BASE_PATH, "bronze/gdelt/manifest")
-BRONZE_EVENTS_RAW_PATH = os.path.join(DATA_BASE_PATH, "bronze/gdelt/events")
-BRONZE_EVENTS_DELTA_PATH = os.path.join(DATA_BASE_PATH, "bronze/gdelt/events_delta")
+MANIFEST_PATH = os.path.join(DATA_BASE_PATH, "bronze/manifest")
+BRONZE_EVENTS_RAW_PATH = os.path.join(DATA_BASE_PATH, "bronze/events")
 
 # Silver
-SILVER_EVENTS_DELTA_PATH = os.path.join(DATA_BASE_PATH, "silver/gdelt/events_delta")
-QUARANTINE_PATH = os.path.join(DATA_BASE_PATH, "silver/gdelt/events_bad_records")
+SILVER_EVENTS_DELTA_PATH = os.path.join(DATA_BASE_PATH, "silver/events")
 
 # Gold
 GOLD_DW_PATH = os.path.join(DATA_BASE_PATH, "gold/dw")
 
-# Parallelism
-BRONZE_PARALLELISM = int(os.getenv("BRONZE_PARALLELISM", "4"))
-SILVER_PARALLELISM = int(os.getenv("SILVER_PARALLELISM", "4"))
+# Spark
+SPARK_MASTER = os.getenv("SPARK_MASTER", "spark://spark-master:7077")
+SPARK_SHUFFLE_PARTITIONS = int(os.getenv("SPARK_SQL_SHUFFLE_PARTITIONS", "32"))
+SPARK_DRIVER_MEMORY = os.getenv("SPARK_DRIVER_MEMORY", "4g")
+SPARK_EXECUTOR_MEMORY = os.getenv("SPARK_EXECUTOR_MEMORY", "4g")
 
 # Delta
 DELTA_VACUUM_RETENTION_HOURS = int(os.getenv("DELTA_VACUUM_RETENTION_HOURS", "168"))
+
+# GDELT source
+MASTER_FILE_LIST_URL = "http://data.gdeltproject.org/gdeltv2/masterfilelist.txt"
+GDELT_TEMP_DOWNLOAD_DIR = os.getenv("GDELT_TEMP_DOWNLOAD_DIR", "/tmp/gdelt_download")

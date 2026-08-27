@@ -1,117 +1,87 @@
-# Default values
-N ?= 4
-CORES ?= 2
-MEM ?= 2g
-SPARK_WORKER ?= 4
+# GDELT Pipeline Makefile
+SHELL := /bin/bash
+SPARK_MASTER_CTR := gdetl-spark-master
+SPARK_SUBMIT := docker exec $(SPARK_MASTER_CTR) spark-submit
 
-.PHONY: help build build-nc build-progress down run run-scaled run-d stop submit workers logs spark-help
+.DEFAULT_GOAL := help
+
+.PHONY: help build up down logs ps shell pyspark spark-shell spark-ui bronze silver gold vacuum backfill clean rebuild scale-workers
 
 help:
-	@echo "Usage:"
-	@echo "  make spark-help                 # Show Spark-specific commands"
-	@echo "  make workers N=3                # Start 3 workers (default 1 core, 1g mem)"
-	@echo "  make workers N=2 CORES=2 MEM=2g # Start 2 workers with 2 cores and 2g memory each"
-	@echo "  make down                      # Stop all services"
-	@echo "  make logs                      # View logs"
-
-spark-help:
-	@echo "Spark Commands:"
-	@echo "  make build                     # Build Spark Docker image"
-	@echo "  make build-nc                  # Build Spark Docker image (no cache)"
-	@echo "  make build-progress            # Build Spark Docker image (no cache, plain progress)"
-	@echo "  make run                       # Stop and start Spark cluster"
-	@echo "  make run-scaled SPARK_WORKER=3 # Start Spark with 3 workers"
-	@echo "  make run-d                     # Start Spark in detached mode"
-	@echo "  make stop                      # Stop Spark services"
-	@echo "  make submit app=app.py         # Submit Spark application"
-	@echo "  make workers N=3               # Scale workers"
-	@echo "  make down                      # Stop and remove Spark services"
-	@echo "  make logs                      # View Spark logs"
+	@echo "GDELT Pipeline (cluster mode)"
+	@echo ""
+	@echo "  make up                  start spark-master + spark-worker + airflow"
+	@echo "  make scale-workers N=4   scale to N workers"
+	@echo "  make down                stop and remove containers"
+	@echo "  make ps                  show container status"
+	@echo "  make logs                tail all logs"
+	@echo "  make shell               bash into spark-master"
+	@echo "  make pyspark             start pyspark REPL on cluster"
+	@echo "  make spark-ui            open Spark master UI URL"
+	@echo "  make bronze              run bronze ingest"
+	@echo "  make silver              run silver ingest"
+	@echo "  make gold                run gold transform"
+	@echo "  make vacuum              Delta VACUUM all tables"
+	@echo "  make backfill START=.. END=..   trigger backfill DAG"
+	@echo "  make rebuild             rebuild images + restart"
+	@echo "  make clean               stop + remove volumes (DATA LOST)"
 
 build:
-	docker-compose build
+	docker compose build
 
-build-nc:
-	docker-compose build --no-cache
+up:
+	docker compose up -d --build
+	@echo "Spark master UI: http://localhost:8080"
+	@echo "Airflow UI:      http://localhost:8081 (admin/admin)"
 
-build-progress:
-	docker-compose build --no-cache --progress=plain
+scale-workers:
+	@if [ -z "$(N)" ]; then echo "usage: make scale-workers N=4"; exit 1; fi
+	docker compose up -d --scale spark-worker=$(N)
+	@echo "scaled to $(N) workers"
 
 down:
-	docker-compose down --volumes
+	docker compose down
 
-run:
-	make down && docker-compose up --no-build
-
-run-scaled:
-	make down && docker-compose up --no-build --scale spark-worker=${SPARK_WORKER}
-
-run-d:
-	make down && docker-compose up --no-build -d
-
-stop:
-	docker-compose stop
-
-submit:
-	docker exec -it gdetl-spark-master spark-submit --master spark://spark-master:7077 --deploy-mode client /opt/spark/apps/$(app)
-
-workers:
-	@echo "Starting $(N) Spark workers with $(CORES) cores and $(MEM) memory each..."
-	cmd /C "set SPARK_WORKER_CORES=$(CORES) && set SPARK_WORKER_MEMORY=$(MEM) && docker-compose up -d --scale spark-worker=$(N)"
+ps:
+	docker compose ps
 
 logs:
-	docker-compose logs -f
+	docker compose logs -f
 
-# --- ETL Targets ---
-# PACKAGES = --packages io.delta:delta-spark_2.12:3.0.0 ... (Now handled by spark-defaults.conf)
+shell:
+	docker exec -it $(SPARK_MASTER_CTR) bash
 
-masterfilelist:
-	docker exec -it gdetl-spark-master spark-submit /opt/spark/apps/fetch_masterfilelist.py
+pyspark:
+	docker exec -it $(SPARK_MASTER_CTR) pyspark
 
-reset-manifest:
-	docker exec -it gdetl-spark-master spark-submit /opt/spark/apps/reset_manifest.py
+spark-shell:
+	docker exec -it $(SPARK_MASTER_CTR) spark-shell
 
-download:
-	@if [ -z "$(BATCH)" ]; then echo "BATCH is not set. Usage: make download BATCH=YYYYMMDDHHMMSS"; exit 1; fi
-	docker exec -it gdetl-spark-master spark-submit /opt/spark/apps/bronze_download_batch.py --batch $(BATCH)
+spark-ui:
+	@open http://localhost:8080 || xdg-open http://localhost:8080 || echo "open http://localhost:8080"
 
-silverize:
-	@if [ -z "$(BATCH)" ]; then echo "BATCH is not set. Usage: make silverize BATCH=YYYYMMDDHHMMSS"; exit 1; fi
-	docker exec -it gdetl-spark-master spark-submit /opt/spark/apps/silverize_events_merge.py --batch $(BATCH)
+bronze:
+	$(SPARK_SUBMIT) /opt/spark/apps/bronze/ingest_bronze.py $(ARGS)
 
-ingest-scheduler:
-	docker exec -it gdetl-spark-master spark-submit /opt/spark/apps/ingest_scheduler.py --start-year $(or $(YEAR),2026) $(if $(LOOP),--loop)
+silver:
+	$(SPARK_SUBMIT) /opt/spark/apps/silver/ingest_silver.py $(ARGS)
 
 gold:
-	docker exec -it gdetl-spark-master spark-submit /opt/spark/apps/build_gold_star.py
+	$(SPARK_SUBMIT) /opt/spark/apps/build_gold_star.py $(ARGS)
 
-# Meta-targets (mock orchestration)
-ingest-latest: masterfilelist
-	@echo "Checking for latest batch download..."
-	# In a real shell script, we would parse the latest from manifest and call download/silverize.
-	# For now, we just print instructions.
-	@echo "Run 'docker exec ... apps/parsing_utils...' to find latest, then make download BATCH=..."
+vacuum:
+	$(SPARK_SUBMIT) /opt/spark/apps/vacuum.py
 
 backfill:
-	@echo "Usage: make backfill START=... END=..."
-	@echo "Iterate through range and call download/silverize for each batch."
+	@if [ -z "$(START)" ] || [ -z "$(END)" ]; then \
+		echo "usage: make backfill START=2026-01-01 END=2026-01-31 [PARALLELISM=8]"; exit 1; \
+	fi
+	docker exec gdetl-airflow-scheduler airflow dags trigger gdelt_pipeline \
+		--conf '{"mode":"backfill","start_date":"$(shell echo $(START) | tr -d -)","end_date":"$(shell echo $(END) | tr -d -)","parallelism":$(or $(PARALLELISM),4)}'
 
-# --- Airflow Targets ---
-airflow-up:
-	docker-compose up -d airflow-postgres airflow-init
-	@echo "Waiting for Airflow init to complete..."
-	docker wait gdetl-airflow-init
-	docker-compose up -d airflow-webserver airflow-scheduler
-	@echo "Airflow UI available at http://localhost:8080 (admin/admin)"
+rebuild:
+	docker compose build --no-cache
+	docker compose up -d
 
-airflow-down:
-	docker-compose stop airflow-webserver airflow-scheduler airflow-postgres
-
-# --- Analytics Targets ---
-analytics-up:
-	docker-compose up -d trino superset
-	@echo "Trino interface available at http://localhost:8089"
-	@echo "Superset BI available at http://localhost:8088 (login: admin/admin)"
-
-analytics-down:
-	docker-compose stop trino superset
+clean:
+	docker compose down -v

@@ -1,144 +1,108 @@
-from pyspark.sql import SparkSession
-from ..io.local_fs import LocalFSIOManager
-from ..io.manifest import ManifestStore
-from ..utils.http import download_file, get_request_session
-from ..utils.parsing import parse_batch_id_from_url
+"""Bronze: fetch masterfilelist, download pending batches, update manifest."""
 import logging
 import os
 import shutil
+from typing import Any
+
+from pyspark.sql import SparkSession
+from pyspark.sql.functions import lit, current_timestamp
+
+from ..io.manifest import ManifestStore
+from ..io.local_fs import LocalFSIOManager
+from ..utils.http import download_file, get_request_session
+from ..utils.parsing import parse_batch_id_from_url
+from ..utils.config import MASTER_FILE_LIST_URL, GDELT_TEMP_DOWNLOAD_DIR
 
 logger = logging.getLogger(__name__)
 
-# Temp download directory — configurable via env var
-TEMP_DOWNLOAD_BASE = os.getenv("GDELT_TEMP_DOWNLOAD_DIR", "/tmp/gdelt_download")
 
-MASTER_FILE_LIST_URL = "http://data.gdeltproject.org/gdeltv2/masterfilelist.txt"
-# For checking availability of specific batch
-# http://data.gdeltproject.org/gdeltv2/20150218230000.export.CSV.zip
-
-def fetch_master_file_list(spark: SparkSession, manifest_path: str):
-    """
-    Downloads masterfilelist.txt, parses it, and updates the manifest delta table.
-    """
+def fetch_master_file_list(spark: SparkSession, manifest_path: str) -> int:
+    """Fetch masterfilelist.txt, upsert into manifest Delta table. Returns row count."""
     logger.info("Fetching masterfilelist...")
     session = get_request_session()
-    res = session.get(MASTER_FILE_LIST_URL)
+    res = session.get(MASTER_FILE_LIST_URL, timeout=30)
     res.raise_for_status()
-    
-    # Parse lines
-    lines = res.text.strip().split('\n')
-    valid_entries = []
-    
-    for line in lines:
+
+    entries: list[tuple[int, str, int, str]] = []
+    for line in res.text.strip().splitlines():
         parts = line.split()
-        if len(parts) == 3:
-            # size, hash, url
-            file_size, file_hash, url = parts
-            if "export.CSV.zip" in url:
-                batch_ts = parse_batch_id_from_url(url)
-                if batch_ts:
-                    valid_entries.append((int(batch_ts), url, int(file_size), file_hash))
-    
-    logger.info(f"Found {len(valid_entries)} export entries.")
-    
-    # Update Manifest
-    manifest = ManifestStore(spark, manifest_path)
-    if valid_entries:
-        df = spark.createDataFrame(valid_entries, ["batch_ts", "url", "file_size", "md5"])
-        
-        from pyspark.sql.functions import lit, current_timestamp
-        import time
-        import random
-        
-        source_df = df.withColumn("status", lit("new")).withColumn("downloaded_at", current_timestamp())
-        
-        max_retries = 5
-        for attempt in range(max_retries):
-            try:
-                manifest.io.merge(
-                    source_df=source_df,
-                    target_path=manifest_path,
-                    merge_condition="target.url = source.url",
-                    insert_set={
-                        "batch_ts": "source.batch_ts",
-                        "url": "source.url",
-                        "file_size": "source.file_size",
-                        "md5": "source.md5",
-                        "status": "source.status", # new
-                        "downloaded_at": "source.downloaded_at" 
-                    }
-                )
-                logger.info("Manifest updated successfully.")
-                break # Success
-            except Exception as e:
-                if "ConcurrentAppendException" in str(e) and attempt < max_retries - 1:
-                    sleep_time = random.uniform(2.0, 10.0)
-                    logger.warning(f"Concurrent update detected in manifest. Retrying in {sleep_time:.2f}s... (Attempt {attempt+1}/{max_retries})")
-                    time.sleep(sleep_time)
-                else:
-                    logger.error(f"Failed to update manifest: {e}")
-                    raise e
+        if len(parts) != 3:
+            continue
+        size_s, md5, url = parts
+        if "export.CSV.zip" not in url:
+            continue
+        ts = parse_batch_id_from_url(url)
+        if not ts:
+            continue
+        entries.append((int(ts), url, int(size_s), md5))
 
-def download_batch(spark: SparkSession, batch_ts: str, manifest_path: str, bronze_base_path: str):
-    """
-    Downloads a specific batch if status is 'new' or forced.
-    Unzips and saves to bronze path.
-    Updates manifest status.
-    """
+    logger.info("Found %d export entries.", len(entries))
+    if not entries:
+        return 0
+
     manifest = ManifestStore(spark, manifest_path)
-    
-    # Find the URL for the batch
-    # Reading manifest
-    df = manifest.io.read(manifest_path).filter(f"batch_ts = {batch_ts}")
-    rows = df.collect()
+    df = (
+        spark.createDataFrame(entries, ["batch_ts", "url", "file_size", "md5"])
+        .withColumn("status", lit("new"))
+        .withColumn("downloaded_at", current_timestamp())
+    )
+    manifest.io.merge(
+        source_df=df,
+        target_path=manifest_path,
+        merge_condition="target.url = source.url",
+        update_set={
+            "batch_ts": "source.batch_ts",
+            "file_size": "source.file_size",
+            "md5": "source.md5",
+        },
+        insert_set={
+            "batch_ts": "source.batch_ts",
+            "url": "source.url",
+            "file_size": "source.file_size",
+            "md5": "source.md5",
+            "status": "source.status",
+            "downloaded_at": "source.downloaded_at",
+        },
+    )
+    return len(entries)
+
+
+def download_batch(spark: SparkSession, batch_ts: int, manifest_path: str, bronze_base_path: str) -> bool:
+    """Download one batch, unzip to bronze path, mark manifest 'downloaded'. Returns success."""
+    manifest = ManifestStore(spark, manifest_path)
+    rows = manifest.io.read(manifest_path).filter(f"batch_ts = {batch_ts}").collect()
     if not rows:
-        logger.warning(f"Batch {batch_ts} not found in manifest.")
-        return
-    
+        logger.warning("Batch %s not in manifest.", batch_ts)
+        return False
+
     row = rows[0]
-    url = row['url']
-    status = row['status']
-    
-    if status == 'downloaded':
-        logger.info(f"Batch {batch_ts} already downloaded.")
-        return
+    url = row["url"]
+    if row["status"] == "downloaded":
+        logger.info("Batch %s already downloaded.", batch_ts)
+        return True
 
-    logger.info(f"Downloading {url}...")
-    
-    # Create temp download path
-    zip_name = url.split('/')[-1]
-    temp_dir = f"{TEMP_DOWNLOAD_BASE}/{batch_ts}"
+    zip_name = url.split("/")[-1]
+    temp_dir = f"{GDELT_TEMP_DOWNLOAD_DIR}/{batch_ts}"
+    local_zip = os.path.join(temp_dir, zip_name)
     os.makedirs(temp_dir, exist_ok=True)
-    local_zip_path = os.path.join(temp_dir, zip_name)
-    
-    try:
-        download_file(url, local_zip_path)
-        
-        # Unzip
-        fs = LocalFSIOManager()
-        extract_to = os.path.join(bronze_base_path, f"batch_ts={batch_ts}")
-        
-        # Ensure target dir exists and is clean?
-        if os.path.exists(extract_to):
-            shutil.rmtree(extract_to)
-        os.makedirs(extract_to, exist_ok=True)
-        
-        fs.unzip(local_zip_path, extract_to)
-        
-        # Verify CSV exists
-        files = os.listdir(extract_to)
-        csv_file = next((f for f in files if f.endswith('.CSV')), None)
-        if csv_file:
-             logger.info(f"Successfully extracted {csv_file} to {extract_to}")
-             manifest.update_status(url, "downloaded")
-        else:
-             logger.warning("No CSV found in zip.")
-             # Update manifest?
 
+    extract_to = os.path.join(bronze_base_path, f"batch_ts={batch_ts}")
+    if os.path.exists(extract_to):
+        shutil.rmtree(extract_to)
+    os.makedirs(extract_to, exist_ok=True)
+
+    try:
+        download_file(url, local_zip)
+        LocalFSIOManager().unzip(local_zip, extract_to)
+        if any(f.endswith(".CSV") or f.endswith(".csv") for f in os.listdir(extract_to)):
+            manifest.update_status(url, "downloaded")
+            logger.info("Batch %s downloaded -> %s", batch_ts, extract_to)
+            return True
+        logger.warning("No CSV in zip for batch %s", batch_ts)
+        return False
     except Exception as e:
-        logger.error(f"Error downloading {batch_ts}: {e}")
-        # update status to 'failed'?
+        logger.error("Download failed for %s: %s", batch_ts, e)
+        return False
     finally:
-        # Cleanup temp
         if os.path.exists(temp_dir):
             shutil.rmtree(temp_dir)

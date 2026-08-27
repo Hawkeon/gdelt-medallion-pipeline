@@ -46,3 +46,9 @@ logs/
 # OS
 .DS_Store
 Thumbs.db
+# Test artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+out/

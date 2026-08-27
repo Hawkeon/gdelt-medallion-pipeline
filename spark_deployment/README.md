@@ -1,127 +1,118 @@
-# 🌍 GDELT Data Engineering Pipeline 
+# GDELT Pipeline — Deployment
 
-A completely containerized, end-to-end Data Engineering pipeline built to process the massive [GDELT Global Knowledge Graph](https://www.gdeltproject.org/) using a modern data stack. 
+## Stack
 
-This project downloads raw geopolitical news data in 15-minute increments, cleans it, models it into a Star Schema using Delta Lake, orchestrates the entire flow with Apache Airflow, and visualizes global events with Trino and Apache Superset.
+- Apache Spark 3.5 (PySpark)
+- Apache Airflow 2.8
+- Delta Lake 3.2
+- Python 3.11
+- Docker Compose
 
-![Architecture Diagram](https://img.shields.io/badge/Architecture-Medallion-blue) ![Data](https://img.shields.io/badge/Dataset-GDELT-red)
+Two services: `spark`, `airflow`. That's it.
 
-## 🚀 Tech Stack
-- **Compute:** Apache Spark (PySpark)
-- **Orchestration:** Apache Airflow
-- **Storage Format:** Delta Lake 
-- **Query Engine:** Trino 
-- **Business Intelligence:** Apache Superset
-- **Infrastructure:** Docker & Docker Compose
-- **Language:** Python 3
+## Run
 
----
-
-## 🏗️ Architecture Design (Medallion Pattern)
-
-The data flows through three distinct layers representing increasing levels of data quality and structure:
-
-1. **🥉 Bronze Layer (Ingestion):**
-   - Automatically polls the GDELT `masterfilelist.txt`.
-   - Downloads 15-minute CSV batches.
-   - Saves raw data to local storage and updates a Delta `manifest` table to track download state and prevent duplicates.
-   
-2. **🥈 Silver Layer (Cleaning & Typing):**
-   - Reads incrementally from the Bronze Delta tables.
-   - Cleans bad records (routing them to a quarantine folder).
-   - Enforces strict schemas and data types (casting timestamps, floats, etc.).
-   
-3. **🥇 Gold Layer (Star Schema):**
-   - Transforms the flat Silver tables into a highly optimized Dimensional model.
-   - **Facts (`fact_events`):** Contains the measures (NumMentions, GoldsteinScale, AvgTone) and the URL.
-   - **Dimensions:** Connects to `dim_actor` (resolving CamelCase Actor names) and `dim_geography` (resolving Country Codes to full names).
-
----
-
-## 📂 Project Structure
-
-```text
-├── apps/               # PySpark job entrypoints submitted to the cluster
-│   ├── bronze/         # Bronze ingestion scripts
-│   ├── silver/         # Silver cleaning scripts
-│   ├── clean_delta.py  # Delta Lake Vacuum operation script
-│   └── build_gold_star.py # Gold transformation script
-├── build/              # Core business logic and shared libraries
-│   ├── assets/         # Transformation logic for Medallion layers
-│   ├── io/             # I/O Managers (Delta read/writes, Checkpoints, Manifests)
-│   ├── schemas/        # PySpark StructTypes for GDELT data
-│   └── utils/          # Configs, spark_session builders
-├── conf/               # Configurations for external tools
-│   ├── trino/          # Trino properties and catalog configurations
-│   └── superset/       # Superset initialization scripts
-├── dags/               # Airflow Directed Acyclic Graphs
-│   ├── gdelt_pipeline.py    # Main hourly ELT pipeline
-│   └── gdelt_maintenance.py # Weekly Delta VACUUM pipeline
-├── data/               # Local data lake (Bronze, Silver, Gold, Checkpoints)
-├── docker-compose.yml  # Multi-container orchestration
-└── Makefile            # Shortcut commands for deploying and managing the stack
-```
-
----
-
-## 🛠️ Getting Started (Local Deployment)
-
-### Prerequisites
-- Docker & Docker Compose must be installed.
-- Ensure Docker has at least 8GB of RAM allocated.
-
-### 1. Start the Data Stack
-Use the provided `Makefile` to spin up the core data processing cluster (Spark & Airflow):
 ```bash
-make up
+cp .env.example .env
+docker compose up -d --build
 ```
-*Wait ~2 minutes for Airflow to initialize its backend database.*
 
-### 2. Start the Analytics Stack
-Once the data stack is running, spin up the query engine and BI tool:
+Airflow UI: http://localhost:8080 (admin/admin)
+
+## DAGs
+
+Single DAG: `gdelt_pipeline`.
+
+| Param | Default | Purpose |
+|-------|---------|---------|
+| `mode` | `incremental` | `incremental` or `backfill` |
+| `start_date` | — | YYYYMMDD (backfill) |
+| `end_date` | — | YYYYMMDD (backfill) |
+| `parallelism` | 4 | Spark partition count |
+
+Incremental auto-runs every 15 min. Backfill:
+
 ```bash
-make analytics-up
+airflow dags trigger gdelt_pipeline \
+  --conf '{"mode":"backfill","start_date":"20260101","end_date":"20260131","parallelism":8}'
 ```
 
-### 3. Access the UIs
-All services are mapped to `localhost` on the following ports:
-- **Apache Airflow:** `http://localhost:8080` (admin/admin)
-- **Apache Superset:** `http://localhost:8088` (admin/admin)
-- **Spark Master:** `http://localhost:8081`
+Or:
 
----
+```bash
+make backfill START=2026-01-01 END=2026-01-31
+```
 
-## ⚙️ How to Run the Pipeline
+## Manual stage run
 
-You can trigger the pipeline manually via the Airflow UI, or use the Spark Submit shortcuts in the Makefile.
+```bash
+# Bronze
+docker exec gdetl-spark-master spark-submit /opt/spark/apps/bronze/ingest_bronze.py --start-date 20260101
 
-**To run a manual historic backfill from the command line:**
+# Silver
+docker exec gdetl-spark-master spark-submit /opt/spark/apps/silver/ingest_silver.py
 
-1. **Ingest Bronze (Download Data):**
-   ```bash
-   # Starts downloading all 15-min increments starting from year 2026
-   docker exec -it gdetl-spark-master spark-submit /opt/spark/apps/bronze/ingest_bronze.py --start-year 2026
-   ```
+# Gold
+docker exec gdetl-spark-master spark-submit /opt/spark/apps/build_gold_star.py
+```
 
-2. **Clean to Silver:**
-   ```bash
-   docker exec -it gdetl-spark-master spark-submit /opt/spark/apps/silver/ingest_silver.py
-   ```
+## Query data
 
-3. **Transform to Gold (Star Schema):**
-   ```bash
-   make gold
-   ```
+```bash
+# Spark
+docker exec -it gdetl-spark-master pyspark
+>>> spark.read.format("delta").load("/data/silver/events").show()
 
-*(Note: In production, simply activate the `gdelt_hourly_pipeline` DAG in Airflow.)*
+# DuckDB (no Spark)
+docker run --rm -v $(pwd)/data:/data python:3.11-slim \
+  bash -c "pip install -q duckdb deltalake && python -c \"
+import duckdb
+duckdb.query(\\\"SELECT COUNT(*) FROM delta_scan('/data/gold/fact_events') as t\\\").show()
+\""
+```
 
----
+## Storage layout
 
-## 🧹 Maintenance & Configuration
+```
+data/
+├── bronze/         # raw CSVs, manifest Delta
+├── silver/         # typed Delta events
+├── gold/           # fact_events, dim_*, manifest
+└── checkpoints/    # resume state
+```
 
-**Environment Variables:**
-All storage paths are dynamically configured. You can safely move this project from local laptop storage to Amazon S3 by overriding the `GDELT_DATA_BASE_PATH` environment variable in `docker-compose.yml` (e.g., `s3a://gdelt-raw-bucket/`). See `build/utils/config.py`.
+Override root: `GDELT_DATA_BASE_PATH=s3a://bucket/` in `.env`.
 
-**Data Cleaning:**
-Because Delta Lake's time-travel feature creates a new version of a file on every update, storage can bloat quickly.
-An Airflow DAG `gdelt_maintenance_cleanup` runs `@weekly` to execute the Delta `VACUUM` command, aggressively deleting old Parquet files to reclaim disk space.
+## Maintenance
+
+```bash
+make vacuum       # Delta VACUUM on all tables
+make clean        # stop + remove containers (data preserved)
+make rebuild      # rebuild images + restart
+make logs         # tail all logs
+```
+
+## Production switch
+
+`.env`:
+
+```bash
+AIRFLOW_DB=postgres
+POSTGRES_PASSWORD=<strong>
+AIRFLOW_FERNET_KEY=<generated: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())">
+AIRFLOW__WEBSERVER__SECRET_KEY=<strong>
+SPARK_MASTER_URL=spark://your-master:7077
+GDELT_DATA_BASE_PATH=s3a://your-bucket/
+```
+
+`docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d` (prod override file).
+
+## What's gone from v1
+
+- Trino, Superset
+- Spark history server
+- Separate Spark worker (now local mode)
+- Airflow Postgres for dev (SQLite default)
+- Dual DAGs (now one parameterized)
+- Quarantine table (drops + logs)
+- Per-thread Spark sessions (one session, Spark partitions)

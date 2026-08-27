@@ -1,83 +1,140 @@
-# GDELT Pipeline — Contributor Setup Guide
+# Setup
 
-## Quick Start
+## Prereqs
+
+- Docker + Docker Compose v2
+- 4 GB RAM available to Docker
+- 20 GB free disk (Bronze layer grows ~2 GB/month)
+
+## Install
 
 ```bash
-# 1. Clone the repo
-git clone https://github.com/<your-username>/GDETL.git
-cd GDETL
-
-# 2. Start the stack
-cd spark_deployment
-cp .env.example .env    # Already has dev credentials — just for local testing
-docker compose up -d
-
-# 3. Initialize (optional)
-ruflo init --start-all
-
-# 4. Trigger a backfill
-docker compose run --rm airflow-scheduler \
-  airflow dags trigger gdelt_backfill_pipeline \
-  --conf '{"year": 2026, "parallelism": 4}'
-
-# 5. Watch progress
-docker compose logs -f spark-master
+git clone <repo>
+cd GDETL/spark_deployment
+cp .env.example .env
+docker compose up -d --build
 ```
 
-## Accessing Services
+Wait for `airflow-init` to finish (one-time DB migration). Check:
 
-| Service | URL | Credentials |
-|---------|-----|-------------|
-| Apache Airflow | http://localhost:8080 | admin / admin |
-| Apache Superset | http://localhost:8088 | admin / admin |
-| Spark Master | http://localhost:9090 | — |
+```bash
+docker compose ps
+docker compose logs airflow-init | tail -20
+```
 
-## Project Structure
+## Run
+
+### Incremental (auto, 15-min)
+
+Airflow DAG `gdelt_pipeline` runs `mode=incremental` on `*/15 * * * *`. Nothing to do.
+
+### Backfill (one-off)
+
+```bash
+make backfill START=2026-01-01 END=2026-01-31
+```
+
+Or via Airflow UI → DAGs → `gdelt_pipeline` → Trigger → conf:
+
+```json
+{"mode": "backfill", "start_date": "20260101", "end_date": "20260131", "parallelism": 8}
+```
+
+### Manual stage run
+
+```bash
+# Bronze only
+docker exec gdetl-spark-master spark-submit /opt/spark/apps/bronze/ingest_bronze.py --start-date 20260101
+
+# Silver only
+docker exec gdetl-spark-master spark-submit /opt/spark/apps/silver/ingest_silver.py
+
+# Gold only
+docker exec gdetl-spark-master spark-submit /opt/spark/apps/build_gold_star.py
+```
+
+## Access
+
+| Service | URL | Creds |
+|---------|-----|-------|
+| Airflow | http://localhost:8080 | admin / admin |
+
+Query Delta tables:
+
+```bash
+docker exec -it gdetl-spark-master pyspark
+>>> spark.read.format("delta").load("/data/silver/events").show(5)
+>>> spark.read.format("delta").load("/data/gold/fact_events").count()
+```
+
+Or with DuckDB (no Spark):
+
+```bash
+docker run --rm -v $(pwd)/data:/data python:3.11-slim \
+  pip install -q duckdb deltalake && python -c "
+import duckdb
+duckdb.query(\"SELECT * FROM delta_scan('/data/gold/fact_events') LIMIT 5\").show()
+"
+```
+
+## Config
+
+`.env` keys:
+
+| Var | Default | Purpose |
+|-----|---------|---------|
+| `AIRFLOW_DB` | `sqlite` | `sqlite` or `postgres` |
+| `POSTGRES_PASSWORD` | `airflow` | Postgres password (prod) |
+| `AIRFLOW_FERNET_KEY` | (dev) | Airflow secret encryption |
+| `SPARK_MASTER_URL` | `local[*]` | `local[*]`, `spark://host:7077` for cluster |
+| `GDELT_DATA_BASE_PATH` | `/data` | Local lake root; swap to `s3a://...` for S3 |
+
+## Production
+
+1. Set `AIRFLOW_DB=postgres`.
+2. Set strong `POSTGRES_PASSWORD`, `AIRFLOW_FERNET_KEY`, `AIRFLOW__WEBSERVER__SECRET_KEY`.
+3. Set `GDELT_DATA_BASE_PATH=s3a://your-bucket/`.
+4. Set `SPARK_MASTER_URL=spark://your-spark-master:7077`.
+5. Run behind reverse proxy with TLS.
+6. Mount Airflow logs to persistent volume or ship to S3/CloudWatch.
+
+## Maintenance
+
+| Task | Cadence | How |
+|------|---------|-----|
+| Delta VACUUM | weekly | `make vacuum` or scheduled task |
+| Airflow DB cleanup | monthly | `airflow db clean` |
+| Update GDELT schema | on drop-rate spike | see [SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md) |
+| Docker image rebuild | on dep change | `make rebuild` |
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---------|-----|
+| `airflow-init` hangs | `docker compose logs airflow-init`; check `AIRFLOW_FERNET_KEY` set |
+| Bronze download slow | raise `--parallelism`; check egress bandwidth |
+| Silver OOM | drop `spark.executor.memory` from `8g` to `4g` in `conf/spark-defaults.conf` |
+| Schema mismatch warnings | normal for new GDELT release; see [SCHEMA_EVOLUTION.md](SCHEMA_EVOLUTION.md) |
+| DAG not appearing | `docker compose restart airflow-scheduler`; check `dags/` mount |
+
+## Layout
 
 ```
 spark_deployment/
-├── apps/              # PySpark job entrypoints (bronze/silver/gold)
-├── build/             # Core business logic (assets, io, schemas, utils)
-├── dags/              # Airflow pipeline DAGs
-├── conf/              # Trino & Superset configs
-├── data/              # Local data lake (Bronze → Silver → Gold)
-│   ├── GDETL/         # Raw GDELT source files
-│   ├── bronze/        # Ingested raw CSVs (Delta manifest)
-│   ├── silver/        # Cleaned, typed Delta tables
-│   └── gold/          # Star schema (fact_events, dim_actor, dim_geography)
-├── docker-compose.yml # Full stack (Spark, Airflow, Trino, Superset)
-└── Makefile           # Shortcut commands
+├── apps/              # PySpark entrypoints
+│   ├── bronze/ingest_bronze.py
+│   ├── silver/ingest_silver.py
+│   └── build_gold_star.py
+├── build/             # Core libs
+│   ├── assets/        # bronze_assets, silver_assets, gold_assets
+│   ├── io/            # delta_io, manifest, checkpoint
+│   ├── schemas/       # gdelt_events, schema_versions, schema_detector
+│   └── utils/         # spark_session, config
+├── dags/gdelt_pipeline.py   # single DAG
+├── data/              # bronze/, silver/, gold/
+├── conf/              # spark defaults
+├── docker-compose.yml
+├── Dockerfile.spark
+├── Dockerfile.airflow
+└── Makefile
 ```
-
-## Environment Variables
-
-The `.env.example` file in `spark_deployment/` contains all required environment variables with default dev credentials for local testing:
-
-- `POSTGRES_PASSWORD` — Airflow PostgreSQL backend
-- `AIRFLOW__WEBSERVER__SECRET_KEY` — Airflow session secret
-- `SUPERSET_SECRET_KEY` — Superset secret key
-
-> **Security note:** These are default dev/test credentials only. For production, generate new strong values and never commit real secrets to version control. Use a secret manager (AWS Secrets Manager, HashiCorp Vault, etc.) for production deployments.
-
-## Running Pipeline Stages Manually
-
-```bash
-# Ingest Bronze (download GDELT data)
-docker exec -it gdetl-spark-master spark-submit \
-  /opt/spark/apps/bronze/ingest_bronze.py --start-year 2026
-
-# Clean to Silver
-docker exec -it gdetl-spark-master spark-submit \
-  /opt/spark/apps/silver/ingest_silver.py
-
-# Transform to Gold (star schema)
-make gold
-```
-
-## Key Architecture Decisions
-
-See [ARCHITECTURE.md](./ARCHITECTURE.md) and [SCHEMA_EVOLUTION.md](./SCHEMA_EVOLUTION.md) for deep-dives on:
-- ADR-001: Medallion architecture (Bronze/Silver/Gold)
-- ADR-002: Delta Lake for all tables
-- ADR-003: Thread-based parallelism in Spark apps
-- ADR-004: Schema evolution via column-count detection

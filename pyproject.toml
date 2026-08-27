@@ -1,0 +1,29 @@
+# Root pyproject.toml — test tooling config only (pytest / coverage / ruff).
+# The Spark application package lives in spark_deployment/build/pyproject.toml.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["spark_deployment"]
+addopts = "-q --strict-markers"
+
+[tool.coverage.run]
+source = ["spark_deployment"]
+omit = ["spark_deployment/dags/*"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "if __name__ == .__main__.:",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+exclude = ["scratch", "graphify-out", "out"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

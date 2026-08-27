@@ -1,91 +1,71 @@
-# Schema Evolution Strategy
+# Schema Evolution
 
-## The Problem
+## Problem
 
-GDELT's event schema has changed between releases:
+GDELT schema has changed:
 
-| GDELT Version | Columns | Notes |
-|---------------|---------|-------|
-| 1.0 | 26 | Initial release |
-| 2.0 | 57 | Major schema change |
-| 2.0 (updated) | 58 | Added `CAMEOCode` |
-| 2.0 (current) | 61 | Current production schema |
+| Version | Cols | Note |
+|---------|------|------|
+| 1.0 | 26 | initial |
+| 2.0 | 57 | major rewrite |
+| 2.0 | 58 | added `CAMEOCode` |
+| 2.0 | 61 | current |
 
-Hardcoding `EXPECTED_COLS = 61` silently:
-- Drops rows if GDELT adds columns (count > 61)
-- Malforms rows if GDELT removes columns (count < 61)
+Hardcoded `EXPECTED_COLS=61`:
+- Drops rows if GDELT adds cols
+- Malforms rows if GDELT removes cols
 
-Both cases produce silent data quality failures.
+Both = silent data quality failure.
 
-## Detection Strategy
+## Detection
 
-The schema detector (`build/schemas/schema_detector.py`) uses **column-count fingerprinting**:
+`build/schemas/schema_detector.py` fingerprints by tab count:
 
 ```python
-# Read first data row (GDELT CSV has no header line)
-first_row = "val1\tval2\tval3..."
-column_count = first_row.count("\t") + 1
+first_row = spark.read.text(path).first()[0]
+col_count = first_row.count("\t") + 1
 
-# Match against known schemas
-schema_registry = {
-    57: ("v2_57cols", GDELT_EVENTS_V2_57_SCHEMA),
-    58: ("v2_58cols", GDELT_EVENTS_V2_58_SCHEMA),
-    61: ("v2_61cols", GDELT_EVENTS_V2_SCHEMA),
-}
+registry = {57: v2_57, 58: v2_58, 61: v2_61}
+schema = registry.get(col_count, v2_61)  # default to current stable
 ```
 
-## Fallback Behavior
+Fallback to v2_61 if unknown. Drops rows with mismatched count, logs count + batch_ts.
 
-```
-known column count? → use matching schema
-unknown column count? → log WARNING + use v2_61cols (most recent stable)
-read failure? → log WARNING + use v2_61cols
-```
-
-## Schema Registry
+## Registry
 
 ```
 build/schemas/
-├── __init__.py              # exports detect_schema_version, get_schema_for_batch
-├── gdelt_events.py           # GDELT_EVENTS_V2_SCHEMA (61 cols) — current stable
-├── schema_detector.py        # column-count based detection logic
-└── schema_versions.py        # all known schema versions by column count
+├── __init__.py
+├── gdelt_events.py        # current 61-col StructType
+├── schema_versions.py     # all known versions by col count
+└── schema_detector.py     # fingerprint + match
 ```
 
-## Integration Points
+## Pinning
 
-### silverize_batch()
-```python
-def silverize_batch(..., schema: StructType = None):
-    if schema is None:
-        schema = get_schema_for_batch(input_path, spark)
-```
-
-### ingest_silver.py
 ```bash
-# Auto-detect (default)
+# auto (default)
 spark-submit silver/ingest_silver.py
 
-# Pin explicit schema version
+# explicit
 spark-submit silver/ingest_silver.py --schema-version v2_58cols
 ```
 
-## Operational Runbook
+## Runbook: GDELT releases new schema
 
-**When GDELT changes schema:**
+1. Drop rate spikes in Airflow logs.
+2. `WARN: unknown_schema_cols=N` appears.
+3. Check [GDELT codebook](https://www.gdeltproject.org/data.html#docs) for change.
+4. Add new StructType to `gdelt_events.py`.
+5. Register col count in `schema_versions.py`.
+6. Replay affected batches: `make backfill START=<date> END=<date>`.
 
-1. Quarantine rate in `silver/gdelt/events_bad_records` spikes
-2. Logs show: `"Unknown schema with N columns detected. Falling back to v2_61cols"`
-3. Engineering reviews GDELT codebook update
-4. Add new schema version to `schema_versions.py`
-5. Update `schema_detector.py` registry
-6. Re-process affected batches from Bronze
+## Why not external schema registry?
 
-## Why Not Schema Registry Tools?
+| Option | Verdict |
+|--------|---------|
+| Delta schema enforcement | rejects whole batch on mismatch — too brittle |
+| Great Expectations | heavy dep, overkill for col-count check |
+| Glue / Unity Catalog | not in stack; adds infra for one check |
 
-Options considered:
-- **Lakehouse Schema Enforcement**: Too rigid — rejects entire batches on mismatch
-- **Great Expectations**: Heavy dependency, overkill for column-count checks
-- **Manual Version Pins**: Requires human intervention on every run
-
-Column-count detection is lightweight, non-breaking, and gives clear operational signals (quarantine rate + warning log) when GDELT changes schema.
+Col-count fingerprint is local, fast, fails loud, gives ops signal (drop rate spike).

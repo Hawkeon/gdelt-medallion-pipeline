@@ -1,29 +1,24 @@
-# GDELT ETL Applications
+# apps/ — PySpark job entrypoints
 
-This directory contains the entry points for the Spark jobs.
+```
+apps/
+├── bronze/ingest_bronze.py   # fetch master list, download pending batches
+├── silver/ingest_silver.py   # parse + cast + merge into Silver Delta
+├── build_gold_star.py        # build star schema from Silver
+└── vacuum.py                 # Delta VACUUM on all tables (weekly)
+```
 
-## Apps
+Each script:
+- Creates one SparkSession
+- Reads/writes Delta under `/opt/spark/data/`
+- Updates checkpoint on success
+- Logs to stdout (Airflow captures)
 
-1.  **fetch_masterfilelist.py**: Downloads the GDELT master file list and updates the manifest.
-    ```bash
-    spark-submit apps/fetch_masterfilelist.py
-    ```
+Run manually:
 
-2.  **bronze_download_batch.py**: Downloads a specific batch from GDELT.
-    ```bash
-    spark-submit apps/bronze_download_batch.py --batch <YYYYMMDDHHMMSS>
-    ```
-
-3.  **silverize_events_merge.py**: Processes a downloaded batch, cleans it, and merges it into the Silver Delta table.
-    ```bash
-    spark-submit apps/silverize_events_merge.py --batch <YYYYMMDDHHMMSS>
-    ```
-
-4.  **build_gold_star.py**: (Placeholder) Builds the Gold layer.
-    ```bash
-    spark-submit apps/build_gold_star.py
-    ```
-
-## Running via Makefile
-
-Use the provided `Makefile` in the root directory for standard operations.
+```bash
+make bronze ARGS="--start-date 20260101 --parallelism 8"
+make silver
+make gold
+make vacuum
+```

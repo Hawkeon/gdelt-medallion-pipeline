@@ -1,84 +1,124 @@
 # GDELT Data Engineering Pipeline
 
-End-to-end ETL pipeline processing the [GDELT Global Knowledge Graph](https://www.gdeltproject.org/) — 300M+ geopolitical events updated every 15 minutes.
+End-to-end ETL for [GDELT Global Knowledge Graph](https://www.gdeltproject.org/) — 300M+ geopolitical events, updated every 15 min. Downloads raw feeds, cleans + types them, models into star schema. Analytics-ready Delta tables.
 
-## What is GDELT?
+## Stack
 
-GDELT monitors broadcast, print, and web news worldwide in 100+ languages and identifies people, locations, organizations, themes, events — updated in real-time. This pipeline extracts, cleans, and models that data into an analytics-ready star schema.
+| Layer | Tool | Why |
+|-------|------|-----|
+| Compute | Apache Spark 3.5 (PySpark, local mode) | Single node, no cluster ops |
+| Storage | Delta Lake 3.2 | ACID upserts, time-travel, schema enforce |
+| Orchestration | Apache Airflow 2.8 | DAG scheduling + retries |
+| Metadata | SQLite (dev) / Postgres (prod) | Airflow metastore |
+| Runtime | Docker Compose | One-command stack |
+| Lang | Python 3.11 | PySpark, Airflow operators |
+
+**Cut from v1:** Trino, Superset, Spark history server, separate worker node, Airflow Postgres for dev, dual DAGs, quarantine layer, per-thread Spark sessions. Query Delta directly via Spark SQL or any Delta-compatible client (DuckDB, Athena).
 
 ## Architecture
 
 ```
-GDELT masterfilelist.txt (15-min updates)
+GDELT masterfilelist.txt (15-min)
           │
           ▼
-┌─────────────────────────────────────────────┐
-│              BRONZE LAYER                   │
-│  fetch_master_file_list                     │
-│       │                                     │
-│  download_batch (Parallel Threads)          │
-│       │                                     │
-│  ManifestStore (Delta Table)                │
-│       │                                     │
-│  Raw CSV  ──►  data/bronze/                │
-└─────────────────────────────────────────────┘
+┌──────────────────────┐
+│  BRONZE              │
+│  fetch_master_list   │
+│  download_batch      │
+│  manifest (Delta)    │
+│  data/bronze/        │
+└──────────────────────┘
           │
           ▼
-┌─────────────────────────────────────────────┐
-│              SILVER LAYER                    │
-│  Read CSV as Text                           │
-│       │                                     │
-│  Split by Tab / Count Columns               │
-│       ├──► QuarantineManager (bad records)  │
-│       └──► Apply Schema / Type Casting      │
-│                    │                        │
-│               Delta Merge (Upsert)           │
-│                    │                        │
-│  Silver Delta  ──►  data/silver/           │
-└─────────────────────────────────────────────┘
+┌──────────────────────┐
+│  SILVER              │
+│  parse + cast        │
+│  bad rows → drop     │
+│  delta merge (upsert)│
+│  data/silver/        │
+└──────────────────────┘
           │
           ▼
-┌─────────────────────────────────────────────┐
-│               GOLD LAYER                     │
-│         build_star_schema                    │
-│    ┌──────────┼──────────┐                   │
-│    ▼          ▼          ▼                   │
-│ fact_events  dim_actor  dim_geography        │
-│  (measures)  (actors)   (geo)               │
-└─────────────────────────────────────────────┘
+┌──────────────────────┐
+│  GOLD                │
+│  build_star_schema   │
+│  fact_events         │
+│  dim_actor           │
+│  dim_geography       │
+└──────────────────────┘
 
-Airflow DAG orchestrates Bronze → Silver → Gold
+Airflow DAG: bronze → silver → gold
+One parameterized DAG covers incremental + backfill.
 ```
-
-## Tech Stack
-
-| Layer | Technology |
-|-------|------------|
-| Compute | Apache Spark 3.5.8 (PySpark) |
-| Storage | Delta Lake 3.2.0 |
-| Orchestration | Apache Airflow 2.8 |
-| Query | Trino |
-| BI | Apache Superset |
-| Container | Docker Compose |
 
 ## Quick Start
 
 ```bash
-# 1. Start the stack
+# 1. Start stack
 cd spark_deployment
-docker compose up -d
+cp .env.example .env
+docker compose up -d --build
 
-# 2. Initialize memory & swarm (optional)
-ruflo init --start-all
+# 2. Trigger backfill
+make backfill START=2026-01-01 END=2026-01-31
 
-# 3. Trigger backfill for 2026
-docker compose run --rm airflow-scheduler \
-  airflow dags trigger gdelt_backfill_pipeline \
-  --conf '{"year": 2026, "parallelism": 4}'
-
-# 4. Watch progress
-docker compose logs -f spark-master
+# 3. Watch
+docker compose logs -f airflow-scheduler
 ```
+
+Incremental runs every 15 min via Airflow schedule. No manual trigger needed.
+
+## Access
+
+| Service | URL | Creds |
+|---------|-----|-------|
+| Airflow | http://localhost:8080 | admin / admin |
+
+Query data via Spark:
+
+```bash
+docker exec -it gdetl-spark-master pyspark
+>>> spark.read.format("delta").load("/data/silver/events").show(5)
+```
+
+Or with DuckDB (no Spark needed) — see [spark_deployment/README.md](spark_deployment/README.md).
+
+## Layout
+
+```
+spark_deployment/
+├── apps/              # PySpark entrypoints
+│   ├── bronze/        # ingest_bronze.py
+│   ├── silver/        # ingest_silver.py
+│   └── build_gold_star.py
+├── build/             # Core libs
+│   ├── assets/        # bronze/silver/gold transforms
+│   ├── io/            # Delta, checkpoint, manifest
+│   ├── schemas/       # GDELT StructTypes + detector
+│   └── utils/         # spark_session, config
+├── dags/              # single gdelt_pipeline.py
+├── data/              # bronze/, silver/, gold/
+├── docker-compose.yml # 2 services: spark, airflow
+├── Dockerfile.spark
+├── Dockerfile.airflow
+└── Makefile
+```
+
+## Docs
+
+- [docs/SETUP.md](docs/SETUP.md) — install + run
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — design decisions
+- [docs/SCHEMA_EVOLUTION.md](docs/SCHEMA_EVOLUTION.md) — GDELT schema handling
+- [spark_deployment/README.md](spark_deployment/README.md) — deployment details
+
+## Why these cuts
+
+- **No Trino** — Delta queryable via Spark SQL, DuckDB, Athena. Extra hop = extra ops for no gain.
+- **No Superset** — query via Jupyter or DuckDB CLI. Add later if BI needed.
+- **No separate worker** — local mode on one box. Scale up = swap to `spark://master:7077`, no code change.
+- **No quarantine table** — bad rows dropped with reason logged. Full audit trail in manifest.
+- **One DAG** — parameterized. No code duplication.
+- **Single SparkSession per job** — threadpool removed. Parallelism = Spark partitions, not Python threads.
 
 ## Data Layers
 

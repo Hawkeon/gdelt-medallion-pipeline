@@ -1,94 +1,134 @@
 # Architecture Decision Records
 
-## ADR-001: Medallion Architecture (Bronze / Silver / Gold)
+## ADR-001: Medallion (Bronze / Silver / Gold)
 
-### Status
-Accepted
+**Status:** Accepted
 
-### Context
-GDELT provides raw CSV data updated every 15 minutes with no built-in schema enforcement. Downstream analytics (Superset/Trino) need clean, typed data with consistent schema.
+**Context:** GDELT ships raw CSV every 15 min, no schema enforcement. Downstream needs clean typed data.
 
-### Decision
-Three-layer medallion pattern:
+**Decision:** Three-layer pattern.
 
-- **Bronze**: Immutable raw files as downloaded. Serves as audit trail and source of truth. Written once, never modified.
-- **Silver**: Cleaned, type-enforced, deduplicated Delta tables. Bad records quarantined separately. Enables reprocessing without re-downloading.
-- **Gold**: Star schema (`fact_events`, `dim_actor`, `dim_geography`) for BI queries. Pre-joined and optimized for analytical workloads.
+- **Bronze** — raw downloads, written once, never mutated. Audit trail.
+- **Silver** — typed Delta, deduped by `GlobalEventID`. Schema enforced at write.
+- **Gold** — star schema (`fact_events`, `dim_actor`, `dim_geography`). BI-shaped.
 
-### Consequences
-- Each layer is independently reprocessable from the one below
-- Bronze ↔ Silver boundary is where data quality enforcement lives
-- Gold is derived from Silver — no direct GDELT coupling
+**Consequences:**
+- Each layer reprocessable from one below.
+- Schema enforcement lives at Bronze → Silver boundary.
+- Gold has zero GDELT coupling.
 
 ---
 
 ## ADR-002: Delta Lake for All Tables
 
-### Status
-Accepted
+**Status:** Accepted
 
-### Context
-The pipeline needs ACID upserts (GDELT data is deduplicated by GlobalEventID), time-travel for reprocessing, and schema enforcement without dropping rows.
+**Context:** Need ACID upserts (dedup by event ID), time-travel for reprocessing, schema enforce without dropping rows.
 
-### Decision
-Delta Lake as the storage format for Bronze manifest, Silver events, and Gold dimension/fact tables.
+**Decision:** Delta 3.2 for manifest, silver events, gold dims/facts.
 
-Key Delta features used:
-- `MERGE` for idempotent upserts (only insert new event IDs)
-- `OPTIMIZE` + Z-Order for query performance
-- `VACUUM` for storage reclamation
-- `timestamp` metadata for pipeline monitoring
+- `MERGE` for idempotent upserts
+- `OPTIMIZE` Z-order on `batch_ts` and join keys
+- `VACUUM` weekly via maintenance DAG
+- `_metadata.file_path` for lineage
 
-### Consequences
-- Delta 3.2.0 used consistently across Dockerfile, requirements.txt, and spark_session.py
-- All tables are partitionable by `batch_ts` for time-range queries
-- Schema evolution handled at the Silver layer via column-count detection
+**Consequences:**
+- One storage format end-to-end. Query from Spark, DuckDB, Athena.
+- Partitioned by `batch_ts` → time-range scans are cheap.
+- Schema evolve at Silver via column-count detection (see ADR-004).
 
 ---
 
-## ADR-003: Thread-Based Parallelism in Spark Apps
+## ADR-003: Single SparkSession per Job (no Python threads)
 
-### Status
-Accepted
+**Status:** Accepted (supersedes prior threadpool design)
 
-### Context
-Bronze download and Silver processing are I/O-bound (network + file parsing). Spark's JVM-side parallelism via `spark.submit.deployMode=cluster` handles the heavy computation. But Python-side orchestration (downloading, silverizing) was sequential.
+**Context:** Previous design spun N SparkSessions via `ThreadPoolExecutor` — one per worker thread. Caused JVM heap contention, silent OOMs, nondeterministic failures.
 
-### Decision
-`ThreadPoolExecutor` in both `ingest_bronze.py` and `ingest_silver.py`:
-- Each thread gets its own `SparkSession` via thread-local storage
-- Checkpointing is thread-safe (file locking via `fcntl`)
-- Configurable parallelism via `--parallelism` CLI arg (default 4)
+**Decision:** One `SparkSession` per `spark-submit`. Parallelism via Spark partitions (`spark.sql.shuffle.partitions`, `spark.executor.cores`), not Python threads.
 
-### Consequences
-- Bronze and Silver processes handle multiple batches concurrently
-- No cross-thread Spark session sharing (each thread owns its session)
-- Checkpoint file is the coordination point for crash recovery
+```python
+# Bronze
+spark.read.text(csv_path).repartition(N)
+
+# Silver
+spark.read.format("delta").load(bronze_path).repartition(N, "batch_ts")
+```
+
+CLI flag `--parallelism` maps to partition count, not thread count.
+
+**Consequences:**
+- Predictable memory. One JVM.
+- Failures fail loud, not per-thread.
+- Throughput drops slightly on I/O-bound downloads — acceptable trade for stability. For CPU-heavy joins, Spark's own DAG scheduler handles it.
 
 ---
 
-## ADR-004: Schema Evolution via Column-Count Detection
+## ADR-004: Schema Evolution via Column-Count Fingerprint
 
-### Status
-Accepted
+**Status:** Accepted
 
-### Context
-GDELT's schema has changed between versions (57 → 58 → 61 columns). A hardcoded 61-column schema silently drops or malforms records when GDELT adds columns. We needed graceful handling without pipeline breakage.
+**Context:** GDELT schema has changed 26 → 57 → 58 → 61 columns. Hardcoding `EXPECTED_COLS=61` silently drops/malforms rows on change.
 
-### Decision
-Schema detector in `build/schemas/schema_detector.py`:
-1. Reads first data row from bronze CSV
-2. Counts tab characters to get actual column count
-3. Matches against known schema registry by column count
-4. Falls back to most recent stable schema (v2, 61 cols) with a warning
+**Decision:** `build/schemas/schema_detector.py`:
+1. Read first row of bronze CSV.
+2. Count tabs → column count.
+3. Match registry `{57: v2_57, 58: v2_58, 61: v2_61}`.
+4. Unknown count → log warning, use v2_61 (current stable), bad rows drop + count logged.
 
-If GDELT releases v3 with a new column count:
-- Pipeline logs a warning and uses v2 schema
-- Bad records increase (mismatched column count → quarantine)
-- Operations team gets alerted via warning log
-- Manual schema version can be pinned via explicit schema param
+**Operational signal:** sudden spike in dropped-row count = GDELT released new schema. Investigate, add version to registry, replay from Bronze.
 
-### Consequences
-- Pipeline never crashes on schema change — it degrades gracefully
-- Increased quarantine rate signals a GDELT schema change
-- Schema versions are versioned in `build/schemas/` for future pinning
+**Consequences:**
+- Pipeline never breaks on schema change — degrades.
+- Dropped rows are logged with reason, not silently swallowed.
+- Pinned schema available via `--schema-version v2_58`.
+
+---
+
+## ADR-005: One Parameterized DAG
+
+**Status:** Accepted (supersedes dual incremental + backfill DAGs)
+
+**Context:** Two near-identical DAGs. Same tasks, different params. Code duplication, drift risk.
+
+**Decision:** Single `gdelt_pipeline` DAG with `start_date`, `end_date`, `mode` (incremental/backfill) params.
+
+- `mode=incremental`, no dates → resume from checkpoint, run forever on 15-min schedule.
+- `mode=backfill`, dates set → bounded run, no schedule.
+
+**Consequences:**
+- One DAG file. One source of truth.
+- Backfill = `airflow dags trigger gdelt_pipeline --conf '{"mode":"backfill","start_date":"20260101","end_date":"20260131"}'`
+
+---
+
+## ADR-006: SQLite for Dev, Postgres for Prod
+
+**Status:** Accepted
+
+**Context:** Airflow's `airflow.db` (SQLite) works for single-scheduler dev. Prod needs Postgres for multi-scheduler HA.
+
+**Decision:** Compose ships with SQLite by default. `.env` flag `AIRFLOW_DB=postgres` switches to Postgres service.
+
+**Consequences:**
+- Dev: zero config, one container.
+- Prod: set `AIRFLOW_DB=postgres` + creds. Schema migration automatic on first run.
+
+---
+
+## ADR-007: No Quarantine Table
+
+**Status:** Accepted (replaces prior `QuarantineManager`)
+
+**Context:** Quarantine table added ops surface (separate path, separate cleanup, separate monitoring) for a problem that logging + counts solve.
+
+**Decision:** Bad rows dropped at Silver with structured log:
+```python
+log.warning("dropped_row", reason="bad_column_count", expected=61, got=58, batch_ts=...)
+```
+Counter exposed via Spark metrics + Airflow log scrape.
+
+**Consequences:**
+- One less path to maintain.
+- Operational signal intact (drop rate spike = schema change).
+- Full row data not preserved — Bronze layer is the audit trail if reprocess needed.

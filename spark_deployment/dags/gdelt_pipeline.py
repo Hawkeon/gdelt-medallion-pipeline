@@ -1,109 +1,131 @@
+"""
+Single parameterized DAG for GDELT pipeline.
+
+Modes:
+  - incremental (default): runs on schedule, resumes from checkpoint
+  - backfill: one-shot for a date range, no schedule
+
+Trigger backfill:
+  airflow dags trigger gdelt_pipeline \
+    --conf '{"mode":"backfill","start_date":"20260101","end_date":"20260131","parallelism":8}'
+"""
 import logging
-from airflow import DAG
-from airflow.operators.bash import BashOperator
-from airflow.utils.dates import days_ago
+import re
+import subprocess
 from datetime import datetime, timedelta
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s"
-)
+from airflow import DAG
+from airflow.operators.python import PythonOperator
+from airflow.utils.trigger_rule import TriggerRule
+
 logger = logging.getLogger(__name__)
 
 default_args = {
-    "owner": "gdelt_user",
+    "owner": "gdelt",
     "depends_on_past": False,
-    "email_on_failure": False,
-    "email_on_retry": False,
     "retries": 1,
     "retry_delay": timedelta(minutes=5),
 }
 
-SPARK_SUBMIT_CMD = "docker exec gdetl-spark-master spark-submit /opt/spark/apps/{script}"
+SPARK_CONTAINER = "gdetl-spark-master"
+
+# Whitelist regex: YYYYMMDD digits only.
+_DATE_RE = re.compile(r"^\d{8}$")
+# Whitelist regex: positive int.
+_INT_RE = re.compile(r"^\d{1,6}$")
 
 
-# --- DAG 1: Incremental Pipeline (Bronze -> Silver -> Gold) ---
+def _safe_date(v):
+    return v if isinstance(v, str) and _DATE_RE.match(v) else None
+
+
+def _safe_int(v, default):
+    if isinstance(v, int) and v >= 0:
+        return v
+    if isinstance(v, str) and _INT_RE.match(v):
+        return int(v)
+    return default
+
+
+def _stage_cmd(stage: str, conf: dict) -> list[str]:
+    """Build argv list. No shell. Args validated against whitelist."""
+    mode = conf.get("mode", "incremental")
+    start = _safe_date(conf.get("start_date"))
+    end = _safe_date(conf.get("end_date"))
+    parallelism = _safe_int(conf.get("parallelism", 4), 4)
+
+    if stage == "vacuum":
+        return [
+            "docker", "exec", SPARK_CONTAINER,
+            "spark-submit", "/opt/spark/apps/vacuum.py",
+        ]
+
+    script_map = {
+        "bronze": "bronze/ingest_bronze.py",
+        "silver": "silver/ingest_silver.py",
+        "gold": "build_gold_star.py",
+    }
+    if stage not in script_map:
+        raise ValueError(f"unknown stage: {stage}")
+
+    cmd = ["docker", "exec", SPARK_CONTAINER, "spark-submit", f"/opt/spark/apps/{script_map[stage]}"]
+
+    if mode == "backfill" and start:
+        cmd += ["--start-date", start]
+        if end:
+            cmd += ["--end-date", end]
+
+    if stage in ("bronze", "silver"):
+        cmd += ["--parallelism", str(parallelism)]
+
+    return cmd
+
+
+def _stage_runner(stage: str, **context) -> None:
+    conf = {}
+    try:
+        conf = context["dag_run"].conf or {}
+    except Exception:
+        pass
+    if not isinstance(conf, dict):
+        conf = {}
+
+    cmd = _stage_cmd(stage, conf)
+    logger.info("[%s] %s", stage, " ".join(cmd))
+    res = subprocess.run(cmd, check=False, capture_output=True, text=True)
+    if res.returncode != 0:
+        logger.error("stdout: %s", res.stdout)
+        logger.error("stderr: %s", res.stderr)
+        raise RuntimeError(f"{stage} failed exit={res.returncode}")
+    logger.info(res.stdout)
+
+
 with DAG(
-    "gdelt_incremental_pipeline",
+    dag_id="gdelt_pipeline",
     default_args=default_args,
-    description="Incremental ELT: Bronze -> Silver -> Gold with enforced dependency order",
+    description="GDELT ETL: bronze -> silver -> gold (incremental or backfill)",
     schedule_interval="*/15 * * * *",
-    start_date=days_ago(1),
+    start_date=datetime(2026, 1, 1),
     catchup=False,
     max_active_runs=1,
-    tags=["gdelt", "incremental", "full-pipeline"],
-) as dag_incremental:
-    from airflow.utils.task_group import TaskGroup
-
-    with TaskGroup("bronze_group") as bronze_group:
-        bronze_ingest = BashOperator(
-            task_id="ingest_latest",
-            bash_command=SPARK_SUBMIT_CMD.format(script="bronze/ingest_bronze.py"),
-        )
-
-    with TaskGroup("silver_group") as silver_group:
-        silver_ingest = BashOperator(
-            task_id="ingest_latest",
-            bash_command=SPARK_SUBMIT_CMD.format(script="silver/ingest_silver.py"),
-        )
-
-    with TaskGroup("gold_group") as gold_group:
-        gold_ingest = BashOperator(
-            task_id="build_latest",
-            bash_command=SPARK_SUBMIT_CMD.format(script="build_gold_star.py"),
-        )
-
-    bronze_group >> silver_group >> gold_group
+    tags=["gdelt"],
+) as dag:
+    bronze = PythonOperator(task_id="bronze", python_callable=_stage_runner, op_kwargs={"stage": "bronze"})
+    silver = PythonOperator(task_id="silver", python_callable=_stage_runner, op_kwargs={"stage": "silver"})
+    gold = PythonOperator(
+        task_id="gold", python_callable=_stage_runner, op_kwargs={"stage": "gold"},
+        trigger_rule=TriggerRule.ALL_SUCCESS,
+    )
+    bronze >> silver >> gold
 
 
-# --- DAG 2: Manual Backfill Pipeline (Bronze -> Silver -> Gold) ---
-# DAG params (set via trigger or conf):
-#   start_date  — YYYYMMDD format (e.g. "20260101")
-#   end_date    — YYYYMMDD format (e.g. "20260131"), defaults to today
-#   parallelism — number of concurrent threads (default: 4)
 with DAG(
-    "gdelt_backfill_pipeline",
+    dag_id="gdelt_vacuum",
     default_args=default_args,
-    description="Backfill GDELT data for a date range: Bronze -> Silver -> Gold",
-    schedule_interval=None,
+    description="Weekly Delta VACUUM on all GDELT tables",
+    schedule_interval="0 3 * * 0",
     start_date=datetime(2026, 1, 1),
-    tags=["gdelt", "backfill", "full-pipeline"],
-) as dag_backfill:
-    from airflow.utils.task_group import TaskGroup
-
-    with TaskGroup("bronze_backfill_group") as bronze_backfill_group:
-        bronze_backfill = BashOperator(
-            task_id="backfill_bronze",
-            bash_command=(
-                "docker exec gdetl-spark-master spark-submit "
-                "/opt/spark/apps/bronze/ingest_bronze.py "
-                "--start-date {{ dag_run.conf.get('start_date', '20260101') }} "
-                "--end-date {{ dag_run.conf.get('end_date', '20260101') }} "
-                "--parallelism {{ dag_run.conf.get('parallelism', 4) }}"
-            ),
-        )
-
-    with TaskGroup("silver_backfill_group") as silver_backfill_group:
-        silver_backfill = BashOperator(
-            task_id="backfill_silver",
-            bash_command=(
-                "docker exec gdetl-spark-master spark-submit "
-                "/opt/spark/apps/silver/ingest_silver.py "
-                "--start-date {{ dag_run.conf.get('start_date', '20260101') }} "
-                "--end-date {{ dag_run.conf.get('end_date', '20260101') }} "
-                "--parallelism {{ dag_run.conf.get('parallelism', 4) }}"
-            ),
-        )
-
-    with TaskGroup("gold_backfill_group") as gold_backfill_group:
-        gold_backfill = BashOperator(
-            task_id="backfill_gold",
-            bash_command=(
-                "docker exec gdetl-spark-master spark-submit "
-                "/opt/spark/apps/build_gold_star.py "
-                "--start-date {{ dag_run.conf.get('start_date', '20260101') }} "
-                "--end-date {{ dag_run.conf.get('end_date', '20260101') }}"
-            ),
-        )
-
-    bronze_backfill_group >> silver_backfill_group >> gold_backfill_group
+    catchup=False,
+    tags=["gdelt", "maintenance"],
+) as vacuum_dag:
+    PythonOperator(task_id="vacuum", python_callable=_stage_runner, op_kwargs={"stage": "vacuum"})
