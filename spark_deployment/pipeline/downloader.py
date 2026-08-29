@@ -34,6 +34,11 @@ from pipeline.manifest import transition_status
 logger = logging.getLogger(__name__)
 
 CHUNK_BYTES = 64 * 1024
+# S3 single-PUT cap (5 GiB). Upload with this part_size: minio-py only splits
+# into a multipart upload when file size > part_size, and a multipart etag is
+# md5-of-part-md5s-N — not the source md5. Every real GDELT zip is far below
+# 5 GiB, so this keeps etag == md5 and the verification check meaningful.
+SINGLE_PUT_PART_SIZE = 5 * 1024**3
 
 
 @dataclass(frozen=True)
@@ -162,7 +167,7 @@ def _store_verified(client, bucket, batch, local_path: str) -> None:
     """Upload verified bytes to _pending/, copy to the final path, clean up."""
     fname = f"{batch['batch_ts']:%Y%m%d%H%M%S}.export.CSV.zip"
     pending_key = f"_pending/{batch['source_md5']}/{fname}"
-    result = client.fput_object(bucket, pending_key, local_path)
+    result = client.fput_object(bucket, pending_key, local_path, part_size=SINGLE_PUT_PART_SIZE)
     if result.etag != batch["source_md5"]:
         client.remove_object(bucket, pending_key)
         raise RuntimeError(

@@ -26,11 +26,15 @@ B_OK = datetime(2026, 8, 18, 0, 45, tzinfo=UTC)
 B_CRASH = datetime(2026, 8, 18, 1, 0, tzinfo=UTC)
 B_GRACE = datetime(2026, 8, 18, 1, 15, tzinfo=UTC)
 B_REPRO = datetime(2026, 8, 18, 1, 30, tzinfo=UTC)
+B_BIG = datetime(2026, 8, 18, 1, 45, tzinfo=UTC)
 NOW = datetime(2026, 8, 27, 12, 0, tzinfo=UTC)
 MD5_A = "a" * 32
 MD5_B = "b" * 32
 URL = "http://gdelt/{ts}.export.CSV.zip"
 BODY = b"fake-export-csv-zip-bytes"
+# 6 MiB — above minio-py's 5 MiB default part_size, so a multipart upload
+# would produce a composite etag (md5-of-part-md5s-N), not the source md5.
+BIG_BODY = b"\x00" * (6 * 1024 * 1024)
 
 
 def md5(body):
@@ -199,6 +203,27 @@ def test_reprocess_required_batch_downloads(postgres, minio):
         assert len(calls) == 1
         assert canonical_row(conn, B_REPRO)["status"] == "downloaded"
         assert _object_exists(minio_client, bronze_key(B_REPRO, md5(BODY)))
+
+
+def test_large_file_upload_stays_single_part_etag_is_md5(postgres, minio):
+    """>5 MiB batch: upload must stay single-part so etag == source md5.
+
+    minio-py default part_size (5 MiB) splits larger files into a multipart
+    upload whose etag is md5-of-part-md5s-N — the downloader's etag check
+    (which requires etag == source md5) would reject every real GDELT zip.
+    """
+    minio_client = client(minio)
+    make_bucket(minio_client)
+    with psycopg.connect(postgres) as conn:
+        batch = register(conn, B_BIG, md5(BIG_BODY))
+        fake, calls = fetch_always(200, body=BIG_BODY)
+        result = run(conn, minio_client, batch, fake)
+        assert result == "downloaded"
+        assert len(calls) == 1
+        stat = minio_client.stat_object(BUCKET, bronze_key(B_BIG, md5(BIG_BODY)))
+        assert stat.etag == md5(BIG_BODY)
+        assert canonical_row(conn, B_BIG)["status"] == "downloaded"
+        assert _pending_keys(minio_client) == []
 
 
 def _object_exists(minio_client, key):
