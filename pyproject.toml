@@ -8,7 +8,9 @@ addopts = "-q --strict-markers"
 
 [tool.coverage.run]
 source = ["spark_deployment"]
-omit = ["spark_deployment/dags/*"]
+# build/ and apps/ are the pre-redesign Spark stack — superseded by
+# pipeline/, no tests, kept read-only for reference until cutover (5.5).
+omit = ["spark_deployment/dags/*", "spark_deployment/build/*", "spark_deployment/apps/*"]
 branch = true
 
 [tool.coverage.report]
