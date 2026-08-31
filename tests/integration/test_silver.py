@@ -125,9 +125,12 @@ def test_silver_batch_writes_partitioned_parquet_and_marks_silverized(
         outcome = silver_batch(conn, minio_client, BUCKET, B_S1, source_md5, tmp_path)
         assert outcome == "silverized"
         assert canonical_row(conn, B_S1)["status"] == "silverized"
+    # filter to THIS batch: other test files leave silver objects too
+    suffix = f"{B_S1:%Y%m%d%H%M%S}-{source_md5[:8]}.parquet"
     objs = [
         o.object_name
         for o in minio_client.list_objects(BUCKET, prefix="silver/events/", recursive=True)
+        if o.object_name.endswith(suffix)
     ]
     assert len(objs) == 1
     assert objs[0].startswith("silver/events/event_date=2025-08-14/")
@@ -147,12 +150,19 @@ def test_manifest_prefilter_skips_silverized_batches(postgres, minio, tmp_path):
         assert select_silverable_batches(conn, *WINDOW) == []
         second = run_silver(conn, minio_client, BUCKET, tmp_path, *WINDOW)
         assert second["silverized"] == 0  # pre-filter: nothing re-written
-    objs = list(
-        minio_client.list_objects(BUCKET, prefix="silver/events/", recursive=True)
+    # filter to THIS test's two batches — other test files leave silver objects
+    own_suffixes = (
+        f"{B_S1:%Y%m%d%H%M%S}-{md5_a[:8]}.parquet",
+        f"{B_S2:%Y%m%d%H%M%S}-{md5_b[:8]}.parquet",
     )
+    objs = [
+        o.object_name
+        for o in minio_client.list_objects(BUCKET, prefix="silver/events/", recursive=True)
+        if any(o.object_name.endswith(s) for s in own_suffixes)
+    ]
     assert len(objs) == 2  # one file per batch, no duplicates on rerun
     # both batches' files carry their own md5 in the name — no overwrite
-    keys = sorted(o.object_name for o in objs)
+    keys = sorted(objs)
     assert md5_a[:8] in keys[0] and md5_b[:8] in keys[1]
 
 
