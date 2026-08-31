@@ -17,6 +17,7 @@ from pipeline.silverize import (
 
 BATCH_TS = datetime(2026, 8, 28, 12, 0, tzinfo=UTC)
 BATCH_TS_IQ = datetime(2026, 8, 28, 13, 0, tzinfo=UTC)  # idempotency test only
+BATCH_TS_5X = datetime(2026, 8, 28, 14, 0, tzinfo=UTC)  # 5x-reprocess test only
 NOW = datetime(2026, 8, 29, 6, 0, tzinfo=UTC)
 
 ROW_61 = "\t".join(
@@ -131,6 +132,26 @@ def test_quarantine_unknown_is_idempotent(postgres, tmp_path):
                 "SELECT count(*) FROM quarantine WHERE batch_ts = %s", (BATCH_TS_IQ,)
             )
             assert cur.fetchone()[0] == 1
+
+
+def test_quarantine_reprocess_five_times_keeps_single_row(postgres, tmp_path):
+    """Task 3.1 DoD: same bad row reprocessed 5x -> quarantine count = 1."""
+    row_57 = "\t".join(ROW_61.split("\t")[:57])
+    path = write_tsv(tmp_path, [row_57])
+    with psycopg.connect(postgres) as conn:
+        for _ in range(5):
+            quarantine_unknown(conn, BATCH_TS_5X, path, 57)
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT count(*) FROM quarantine WHERE batch_ts = %s", (BATCH_TS_5X,)
+            )
+            assert cur.fetchone()[0] == 1
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT _row_hash FROM quarantine WHERE batch_ts = %s", (BATCH_TS_5X,)
+            )
+            persisted = cur.fetchone()[0]
+    assert persisted == canonical_row_hash(row_57.split("\t"))  # hash as column
 
 
 def test_canonical_row_hash_contract(tmp_path):

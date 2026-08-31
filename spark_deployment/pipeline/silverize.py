@@ -91,7 +91,9 @@ def silverize_batch(
             [canonical_row_hash(line.split("\t")) for line in _raw_lines(path)],
         ),
     )
-    return ParseResult(status="ok", schema_version=spec.schema_version, df=df)
+    return ParseResult(
+        status="ok", schema_version=spec.schema_version, column_count=count, df=df
+    )
 
 
 def quarantine_unknown(

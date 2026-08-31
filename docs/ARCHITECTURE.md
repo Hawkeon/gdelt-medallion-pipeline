@@ -78,6 +78,11 @@ CLI flag `--parallelism` maps to partition count, not thread count.
 
 **Operational signal:** sudden spike in dropped-row count = GDELT released new schema. Investigate, add version to registry, replay from Bronze.
 
+**Automation (task 3.5, 2026-08-31):** the runbook is now automatic — an
+unknown column count writes one `schema_drift_events` row (batch_ts,
+column_count, known_counts, reason), quarantines the batch, and the
+pipeline continues (spec rule 7). No guessing-schema fallback.
+
 **Consequences:**
 - Pipeline never breaks on schema change — degrades.
 - Dropped rows are logged with reason, not silently swallowed.
@@ -118,7 +123,7 @@ CLI flag `--parallelism` maps to partition count, not thread count.
 
 ## ADR-007: No Quarantine Table
 
-**Status:** Accepted (replaces prior `QuarantineManager`)
+**Status:** Superseded by ADR-010 (quarantine reinstated, 2026-08-31)
 
 **Context:** Quarantine table added ops surface (separate path, separate cleanup, separate monitoring) for a problem that logging + counts solve.
 
@@ -132,3 +137,36 @@ Counter exposed via Spark metrics + Airflow log scrape.
 - One less path to maintain.
 - Operational signal intact (drop rate spike = schema change).
 - Full row data not preserved — Bronze layer is the audit trail if reprocess needed.
+
+---
+
+## ADR-010: Quarantine Reinstated (Canonical Row Hash)
+
+**Status:** Accepted (2026-08-31; supersedes ADR-007; ADR-008/ADR-009 reserved for Phase 5.6)
+
+**Context:** ADR-007 dropped the quarantine table to cut ops surface. The v2 redesign
+reintroduced schema-drift batches (unknown column count — e.g. GDELT's 2026-08-29
+61-column schema change) that must be preserved row-for-row: an unknown schema is a
+forward-looking drift signal, and the rows are the evidence. A structured log alone
+cannot carry raw rows or dedup across reprocessing runs.
+
+**Decision:** Reintroduce the `quarantine` table with a canonicalization contract
+(spec rule 10):
+
+- `_row_hash = SHA-256` over raw field values, UTF-8, fields joined by `\x1f`
+  (unit separator), empty field as `\x00` — never Python object repr.
+- Hash computed on the RAW TSV row, before any parsing or casting; persisted as a column.
+- Dedup key `(batch_ts, _row_hash)` (primary key) — reprocessing the same bad batch
+  any number of times inserts the row exactly once (`ON CONFLICT DO NOTHING`).
+- Lineage: `batch_ts` + `_row_hash` carried into Silver and Gold `fact_events`
+  (spec rule 11) so every quarantined row stays traceable to its Bronze batch.
+
+**Consequences:**
+
+- Ops surface returns: `quarantine` rows feed the drift event + drop-rate metric
+  (Phase 3.2/3.4); row volume is bounded by drift events, not steady-state load.
+- Raw row evidence preserved — Bronze alone no longer has to serve as the only
+  audit trail for rejected rows.
+- Canonicalization makes the hash stable across retries, hosts, and Python
+  versions: no repr, no locale, no normalization. Whitespace and decomposed-vs-
+  composed Unicode variants hash distinctly (byte contract).

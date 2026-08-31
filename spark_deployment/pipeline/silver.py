@@ -82,15 +82,27 @@ def silver_batch(
         tsv_path = _fetch_and_extract(client, bucket, batch_ts, source_md5, tmp)
         result = silverize_batch(tsv_path, batch_ts)
         if result.status != "ok":
+            from pipeline.drift import record_schema_drift
+
             quarantine_unknown(conn, batch_ts, tsv_path, result.column_count)
+            record_schema_drift(conn, batch_ts, result.column_count)
             transition_status(conn, batch_ts, source_md5, OUTCOME_FAILED)
             return OUTCOME_FAILED
         stage_subdir = _stage_path(work_dir, batch_ts, source_md5)
         _write_staged_parquet(result, stage_subdir)
         _upload_staged(client, bucket, batch_ts, source_md5, stage_subdir)
+        _record_dq(conn, batch_ts, source_md5, result)
     # object(s) verified present before the status moves (spec rule 4 shape)
     transition_status(conn, batch_ts, source_md5, OUTCOME_SILVERIZED)
     return OUTCOME_SILVERIZED
+
+
+def _record_dq(conn, batch_ts, source_md5, result) -> None:
+    """Run DQ checks and persist the report to manifest.dq_status (3.2)."""
+    from pipeline.dq import record_dq_status, run_dq_checks
+
+    dq = run_dq_checks(result.df, result.column_count, result.schema_version)
+    record_dq_status(conn, batch_ts, source_md5, dq)
 
 
 def _stage_path(work_dir, batch_ts: datetime, source_md5: str) -> Path:

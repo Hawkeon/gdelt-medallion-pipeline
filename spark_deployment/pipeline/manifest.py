@@ -55,7 +55,7 @@ def canonical_row(conn, batch_ts: datetime) -> dict[str, Any] | None:
     """Latest revision for batch_ts — the row that drives the pipeline."""
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT source_url, source_md5, revision, status, created_ts "
+            "SELECT source_url, source_md5, revision, status, dq_status, created_ts "
             "FROM bronze_manifest "
             "WHERE batch_ts = %s ORDER BY revision DESC LIMIT 1",
             (batch_ts,),
@@ -63,13 +63,14 @@ def canonical_row(conn, batch_ts: datetime) -> dict[str, Any] | None:
         row = cur.fetchone()
     if row is None:
         return None
-    source_url, source_md5, revision, status, created_ts = row
+    source_url, source_md5, revision, status, dq_status, created_ts = row
     return {
         "batch_ts": batch_ts,
         "source_url": source_url,
         "source_md5": source_md5,
         "revision": revision,
         "status": status,
+        "dq_status": dq_status,
         "created_ts": created_ts,
     }
 
