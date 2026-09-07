@@ -31,7 +31,8 @@ local-first with S3-compatible object storage.
    in Postgres. No separate checkpoint files.
 4. **Status transition invariants (tested, not just documented):**
    - `status = downloaded` ⟺ a verified (size + md5) immutable Bronze object exists.
-   - `status = silverized` ⟺ the Iceberg append commit for that batch succeeded.
+   - `status = silverized` ⟺ the Silver Parquet objects for that batch exist
+     (uploaded, hive-partitioned under `silver/events/event_date=…/`).
    - `status = gold_built` ⟺ the full Gold transaction committed.
    - Status is committed only AFTER the artifact is verified/committed, never before.
 5. **Idempotency via analytical fingerprint.** Re-running batch N times yields identical
@@ -45,9 +46,8 @@ local-first with S3-compatible object storage.
    (`schema_version, column_count, column_names, mapping, parser_mode`), never scattered
    `if len(columns) == N` branches. Unknown count → quarantine + `schema_drift` event +
    pipeline continues. Pipeline degrades, never breaks.
-8. **Storage**: MinIO (S3-compatible). Silver/Gold = Iceberg tables (Lakekeeper REST
-   catalog) **IF spike 2.0 benchmark passes; otherwise plain partitioned Parquet**.
-   The spike may conclude Parquet wins — benchmark results decide, not prior preference.
+8. **Storage**: MinIO (S3-compatible). Silver/Gold = hive-partitioned Parquet
+   trees (spike 2.0 decision, 2026-08-29 — no Iceberg, no catalog service).
    Bronze = plain objects addressed by immutable content identity (`batch_ts` + `source_md5`),
    not `batch_ts` alone. Only the pipeline writes; consumers read.
 9. **Partitioning**: `event_date` for silver/fact; dims unpartitioned; `batch_ts` kept
@@ -75,9 +75,9 @@ local-first with S3-compatible object storage.
 | `bronze_manifest` (Postgres) | `batch_ts, source_url, source_md5, source_size, revision, status, last_attempt_ts, dq_status`; **unique `(batch_ts, source_md5)`**; status ∈ new, downloaded, silverized, gold_built, failed, permanently_missing, replacement_detected, reprocess_required |
 | `masterfilelist_snapshots` (Postgres) | `snapshot_ts, batch_ts, url, size, md5` — 15-min archive for behavior analysis |
 | Bronze objects (MinIO) | `s3://bronze/batch_ts={ts}/{md5}/{ts}.export.CSV.zip` — raw, immutable, content-addressed |
-| `silver.events` (Iceberg or Parquet) | 61-col GDELT schema + `event_date`, `ingest_ts`, `batch_ts`, `_row_hash`; partition `event_date` |
-| `gold.fact_events` | `GlobalEventID, event_date, EventCode, Actor1Code, Actor2Code, ActionGeo_FeatureID, GoldsteinScale, NumMentions, AvgTone, SOURCEURL, batch_ts, _row_hash`; partition `event_date` |
-| `gold.dim_actor` / `gold.dim_geography` | unpartitioned, current-state, deduped on `ActorCode` / `Geo_FeatureID` |
+| `silver.events` (Parquet) | 61-col GDELT schema + `event_date`, `ingest_ts`, `batch_ts`, `_row_hash`; hive partition `event_date` (`silver/events/event_date=X/{ts}-{md5[:8]}.parquet`) |
+| `gold.fact_events` | `GlobalEventID, event_date, EventCode, Actor1Code, Actor2Code, ActionGeo_FeatureID, GoldsteinScale, NumMentions, AvgTone, SOURCEURL, batch_ts, _row_hash`; hive partition `event_date` (`gold/fact_events/event_date=X/`) |
+| `gold.dim_actor` / `gold.dim_geography` | unpartitioned current-state Parquet at fixed keys `gold/dim_actor/current.parquet` / `gold/dim_geography/current.parquet` (overwritten per build), deduped on `ActorCode` / `Geo_FeatureID` |
 | `quarantine` | `batch_ts, _row_hash, raw_row, reason, detected_at`; dedup `(batch_ts, _row_hash)` |
 | `pipeline_metrics` | `run_ts, stage, freshness, drop_rate, lag, download_bytes, download_duration, silver_row_count, gold_row_count, quarantine_row_count, schema_version, batch_status_counts` |
 
@@ -93,17 +93,16 @@ local-first with S3-compatible object storage.
 
 ## Open Decisions
 
-- Iceberg vs plain partitioned Parquet for Silver/Gold — resolved by spike 2.0 (benchmark;
-  may conclude Parquet wins).
+- ~~Iceberg vs plain partitioned Parquet~~ — resolved by spike 2.0 (2026-08-29):
+  plain partitioned Parquet wins (see ADR-008).
 - `publish_grace_period` / `permanently_missing` threshold values — resolved by spike 0.2b
   (no historical masterfilelist archive exists today; collection starts now).
-- Trino inclusion — gated on real multi-user BI demand (task 4.3).
-- REST catalog: Lakekeeper default; Nessie fallback if Lakekeeper lacks a needed integration.
+- Trino inclusion — gated on real multi-user BI demand (task 4.3; gate currently unmet).
 - GlobalEventID duplicate rate allowed value — resolved by DQ measurement (task 3.2).
 
 ## Links
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — ADRs 001–007 (002, 003, 006, 007 superseded by this redesign)
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — ADRs 001–010 (002/003/005/006/007 superseded by this redesign; 008/009 record the v2 storage + manifest decisions)
 - [docs/SCHEMA_EVOLUTION.md](docs/SCHEMA_EVOLUTION.md) — schema registry + runbook
 - [docs/SETUP.md](docs/SETUP.md) — setup
 - [Plans.md](Plans.md) — task ledger
