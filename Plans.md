@@ -61,7 +61,7 @@ Purpose: DuckDB local analysis + gated Trino
 
 | Task | Description | DoD | Depends | Status |
 |------|-------------|-----|---------|--------|
-| 4.1 | [Required] DuckDB read path: iceberg extension (or read_parquet if 2.0 picks Parquet) + REST catalog ATTACH, sample queries, SETUP.md update [tdd:required] | DuckDB SELECT against silver/fact succeeds | 2.3 | cc:TODO |
+| 4.1 | [Required] DuckDB read path: iceberg extension (or read_parquet if 2.0 picks Parquet) + REST catalog ATTACH, sample queries, SETUP.md update [tdd:required] | DuckDB SELECT against silver/fact succeeds | 2.3 | cc:完了 (2026-09-07; pipeline/query.py: silver_daily_counts + gold_top_actors + gold_country_mentions; tests/integration/test_read_path.py 2 tests over mirrored MinIO trees, full suite green 89.85% cov; SETUP.md Read path section; fix: gold.py multi-batch star build — global dims to fixed gold/dim_actor/current.parquet + gold/dim_geography/current.parquet keys, per-batch fact partition via scratch dir — 2.4 latent bug surfaced by new tests) |
 | 4.2 | [Required] Read parity test: DuckDB vs PyIceberg return same row count and same MAX(GlobalEventID) [tdd:required] | Parity test passes | 4.1 | cc:TODO |
 | 4.3 | [Recommended] Trino service (only if real multi-user BI demand exists; gate: confirm ≥2 concurrent analysts) [tdd:required] | Trino query returns same row count as DuckDB | 2.3 | cc:TODO |
 | 4.4 | [Optional] Document Spark big-compute connection steps (no code) [tdd:skip:docs-only] | Document exists | Phase 2 | cc:TODO |
