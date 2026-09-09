@@ -1,9 +1,9 @@
 # Data — 1.3GB of GDELT events + Delta tables (too large, not source code)
 data/
-spark_deployment/data/
 
 # Tool output
 graphify-out/
+.graphify_python
 
 # Empty placeholders
 Gold/

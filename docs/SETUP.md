@@ -13,7 +13,7 @@ scheduled v2 DAGs. No Spark.
 ## Install
 
 ```bash
-cd GDETL/spark_deployment
+cd GDETL/deployment
 cp .env.example .env
 docker compose up -d --build
 ```
@@ -46,7 +46,7 @@ Stages run as pipeline modules — one batch (or a window) per call, against
 the compose Postgres + MinIO. Pre-filters make reruns no-ops.
 
 ```bash
-cd spark_deployment
+cd deployment
 python - <<'PY'
 import asyncio, logging
 from datetime import UTC, datetime, timedelta
@@ -88,7 +88,7 @@ psql postgresql://gdetl:gdetl@127.0.0.1:5432/gdetl -c \
 
 ### Read path (v2 pipeline)
 
-The v2 pipeline (spark_deployment/pipeline/) writes Parquet trees to MinIO:
+The v2 pipeline (deployment/pipeline/) writes Parquet trees to MinIO:
 Silver under `silver/events/event_date=X/`, Gold under `gold/` (dims at the
 fixed current-state keys `gold/dim_actor/current.parquet` +
 `gold/dim_geography/current.parquet`, facts under
@@ -176,7 +176,7 @@ MinIO + Postgres bind `127.0.0.1` only — never expose publicly.
 ## Layout
 
 ```
-spark_deployment/
+deployment/
 ├── pipeline/           # v2 stages + read path (manifest, fetcher, downloader,
 │                       #   silverize, gold, dq, audit, metrics, drift, query…)
 ├── dags/               # gdelt_snapshot_dag.py, gdelt_download_dag.py

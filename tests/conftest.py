@@ -28,7 +28,7 @@ os.environ.setdefault("TESTCONTAINERS_RYUK_DISABLED", "true")
 # mapped ports on localhost instead of bridge_ip mode.
 os.environ.setdefault("TESTCONTAINERS_CONNECTION_MODE", "docker_host")
 
-MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "spark_deployment" / "migrations"
+MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "deployment" / "migrations"
 
 
 @pytest.fixture(scope="session")

@@ -1,16 +1,16 @@
 # Root pyproject.toml — test tooling config only (pytest / coverage / ruff).
-# Runtime code lives in spark_deployment/pipeline/ (pure Python — no Spark
+# Runtime code lives in deployment/pipeline/ (pure Python — no Spark
 # since the v1 purge 2026-09-07).
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["spark_deployment"]
+pythonpath = ["deployment"]
 addopts = "-q --strict-markers"
 
 [tool.coverage.run]
-source = ["spark_deployment"]
+source = ["deployment"]
 # dags/ are Airflow glue (no unit tests); migrations are SQL.
-omit = ["spark_deployment/dags/*"]
+omit = ["deployment/dags/*"]
 branch = true
 
 [tool.coverage.report]

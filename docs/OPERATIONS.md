@@ -33,7 +33,7 @@ Slots download through the same chunked worker as incremental runs —
 deterministic URLs, no masterfilelist fetch needed for a known window:
 
 ```bash
-cd spark_deployment
+cd deployment
 python - <<'PY'
 import asyncio, psycopg
 from minio import Minio

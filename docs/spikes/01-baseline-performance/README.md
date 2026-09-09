@@ -12,7 +12,7 @@ backfill (current sequential loop), Silver MERGE vs APPEND cost"
 
 ## Scope
 
-Two measurements on the CURRENT pipeline (`spark_deployment/`):
+Two measurements on the CURRENT pipeline (`deployment/`):
 
 1. **Download wall-clock** for a 1-day backfill (96 × 15-min slots), replicating the
    current sequential driver-side loop exactly.

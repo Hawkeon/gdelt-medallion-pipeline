@@ -86,7 +86,7 @@ services:
       - ./dags:/opt/airflow/dags
       - ./pipeline:/opt/airflow/pipeline
     ports:
-      - "${AIRFLOW_PORT:-8080}:8080"
+      - "127.0.0.1:${AIRFLOW_PORT:-8080}:8080"   # loopback only, like postgres/minio
     command: webserver
     user: airflow
     networks:
@@ -180,8 +180,15 @@ networks:
     name: gdetl
 
 volumes:
+  # Explicit names — podman-compose otherwise prefixes with project name
+  # (dir basename). Renaming this folder must not orphan the real volumes.
   gdetl-postgres-data:
+    name: gdetl-postgres-data
   gdetl-minio-data-1:
+    name: gdetl-minio-data-1
   gdetl-minio-data-2:
+    name: gdetl-minio-data-2
   gdetl-minio-data-3:
+    name: gdetl-minio-data-3
   gdetl-minio-data-4:
+    name: gdetl-minio-data-4

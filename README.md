@@ -54,7 +54,7 @@ Key contracts (full spec: [spec.md](spec.md), task plan: [Plans.md](Plans.md)):
 ## Quick Start
 
 ```bash
-cd spark_deployment
+cd deployment
 cp .env.example .env        # docker compose + DAG env
 docker compose up -d --build
 
@@ -68,7 +68,7 @@ Airflow runs the scheduled v2 DAGs (snapshot collector every 15 min, chunked dow
 
 ```bash
 python -m pytest            # 160+ tests, integration runs against testcontainers
-python -m pytest --cov=spark_deployment   # ≥ 80% required (90%+)
+python -m pytest --cov=deployment   # ≥ 80% required (90%+)
 ```
 
 ## Docs
@@ -84,7 +84,7 @@ python -m pytest --cov=spark_deployment   # ≥ 80% required (90%+)
 ## Layout
 
 ```
-spark_deployment/
+deployment/
 ├── pipeline/           # v2 pipeline modules (fetcher, downloader, silverize,
 │                       #   gold, manifest, dq, audit, metrics, drift, alert,
 │                       #   query…)
