@@ -45,10 +45,11 @@ def audit_cross_batch_duplicates(work_dir) -> dict:
         """
         WITH geid_batches AS (
             SELECT "GlobalEventID", count(DISTINCT batch_ts) AS n_batches
-            FROM read_parquet(?, hive_partitioning = true)
+            FROM read_parquet(?, hive_partitioning = true, union_by_name = true)
             GROUP BY "GlobalEventID"
         )
-        SELECT (SELECT count(*) FROM read_parquet(?, hive_partitioning = true))
+        SELECT (SELECT count(*)
+                FROM read_parquet(?, hive_partitioning = true, union_by_name = true))
                    AS total_rows,
                count(*) AS distinct_geids,
                coalesce(sum(CASE WHEN n_batches > 1 THEN 1 ELSE 0 END), 0)

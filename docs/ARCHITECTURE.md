@@ -2,14 +2,14 @@
 
 ## ADR-001: Medallion (Bronze / Silver / Gold)
 
-**Status:** Accepted
+**Status:** Accepted (layers unchanged in v2; storage per ADR-002 supersession below)
 
 **Context:** GDELT ships raw CSV every 15 min, no schema enforcement. Downstream needs clean typed data.
 
 **Decision:** Three-layer pattern.
 
 - **Bronze** — raw downloads, written once, never mutated. Audit trail.
-- **Silver** — typed Delta, deduped by `GlobalEventID`. Schema enforced at write.
+- **Silver** — typed, deduped rows; schema enforced at write (v2: Parquet + row hashes — spec.md).
 - **Gold** — star schema (`fact_events`, `dim_actor`, `dim_geography`). BI-shaped.
 
 **Consequences:**
@@ -21,46 +21,29 @@
 
 ## ADR-002: Delta Lake for All Tables
 
-**Status:** Accepted
+**Status:** Superseded (2026-09-07, v1 purge). v2 stores Parquet trees in
+MinIO: content-addressed Bronze zips, hive-partitioned Silver/Gold Parquet;
+Postgres holds the manifest (not Delta). Reprocessing safety comes from
+manifest status pre-filters + content-identical overwrites instead of
+Delta MERGE/time-travel — see spec.md (tasks 1.1–2.4).
 
-**Context:** Need ACID upserts (dedup by event ID), time-travel for reprocessing, schema enforce without dropping rows.
+**Context:** (historical, v1) Needed ACID upserts (dedup by event ID), time-travel for reprocessing, schema enforce without dropping rows.
 
-**Decision:** Delta 3.2 for manifest, silver events, gold dims/facts.
-
-- `MERGE` for idempotent upserts
-- `OPTIMIZE` Z-order on `batch_ts` and join keys
-- `VACUUM` weekly via maintenance DAG
-- `_metadata.file_path` for lineage
-
-**Consequences:**
-- One storage format end-to-end. Query from Spark, DuckDB, Athena.
-- Partitioned by `batch_ts` → time-range scans are cheap.
-- Schema evolve at Silver via column-count detection (see ADR-004).
+**Decision (v1):** Delta 3.2 for manifest, silver events, gold dims/facts. [record of the retired design]
 
 ---
 
 ## ADR-003: Single SparkSession per Job (no Python threads)
 
-**Status:** Accepted (supersedes prior threadpool design)
+**Status:** Superseded (2026-09-07, v1 purge). v2 pipeline is pure Python
+(Polars/DuckDB/psycopg) — no SparkSession, no JVM. Parallelism is bounded
+by `DownloadConfig.concurrency`; idempotency comes from the manifest state
+machine, not executors.
 
-**Context:** Previous design spun N SparkSessions via `ThreadPoolExecutor` — one per worker thread. Caused JVM heap contention, silent OOMs, nondeterministic failures.
+**Context:** (historical, v1) Previous design spun N SparkSessions via `ThreadPoolExecutor` — one per worker thread. Caused JVM heap contention, silent OOMs, nondeterministic failures.
 
-**Decision:** One `SparkSession` per `spark-submit`. Parallelism via Spark partitions (`spark.sql.shuffle.partitions`, `spark.executor.cores`), not Python threads.
-
-```python
-# Bronze
-spark.read.text(csv_path).repartition(N)
-
-# Silver
-spark.read.format("delta").load(bronze_path).repartition(N, "batch_ts")
-```
-
-CLI flag `--parallelism` maps to partition count, not thread count.
-
-**Consequences:**
-- Predictable memory. One JVM.
-- Failures fail loud, not per-thread.
-- Throughput drops slightly on I/O-bound downloads — acceptable trade for stability. For CPU-heavy joins, Spark's own DAG scheduler handles it.
+**Decision (v1):** One `SparkSession` per `spark-submit`; parallelism via
+Spark partitions, not Python threads. [record of the retired design]
 
 ---
 
@@ -92,32 +75,23 @@ pipeline continues (spec rule 7). No guessing-schema fallback.
 
 ## ADR-005: One Parameterized DAG
 
-**Status:** Accepted (supersedes dual incremental + backfill DAGs)
+**Status:** Superseded (2026-09-07, v1 purge). The parameterized v1
+`gdelt_pipeline` DAG is gone. v2 Airflow runs two DAGs
+(`gdelt_snapshot_dag` collector, `gdelt_download_dag` chunked download)
+over `pipeline/`; silverize/gold/maintenance run as manual stage calls,
+so no backfill DAG exists (backfill = windowed stage reruns).
 
-**Context:** Two near-identical DAGs. Same tasks, different params. Code duplication, drift risk.
-
-**Decision:** Single `gdelt_pipeline` DAG with `start_date`, `end_date`, `mode` (incremental/backfill) params.
-
-- `mode=incremental`, no dates → resume from checkpoint, run forever on 15-min schedule.
-- `mode=backfill`, dates set → bounded run, no schedule.
-
-**Consequences:**
-- One DAG file. One source of truth.
-- Backfill = `airflow dags trigger gdelt_pipeline --conf '{"mode":"backfill","start_date":"20260101","end_date":"20260131"}'`
+**Context:** (historical, v1) Two near-identical DAGs. Same tasks, different params. Code duplication, drift risk. [record of the retired design]
 
 ---
 
 ## ADR-006: SQLite for Dev, Postgres for Prod
 
-**Status:** Accepted
+**Status:** Superseded (2026-09-07). v2 Postgres is the pipeline state DB
+(bronze_manifest et al.) and the Airflow metastore in the same compose —
+no SQLite dev mode.
 
-**Context:** Airflow's `airflow.db` (SQLite) works for single-scheduler dev. Prod needs Postgres for multi-scheduler HA.
-
-**Decision:** Compose ships with SQLite by default. `.env` flag `AIRFLOW_DB=postgres` switches to Postgres service.
-
-**Consequences:**
-- Dev: zero config, one container.
-- Prod: set `AIRFLOW_DB=postgres` + creds. Schema migration automatic on first run.
+**Context:** (historical, v1) Airflow's `airflow.db` (SQLite) works for single-scheduler dev. Prod needs Postgres for multi-scheduler HA. [record of the retired design]
 
 ---
 
@@ -140,9 +114,84 @@ Counter exposed via Spark metrics + Airflow log scrape.
 
 ---
 
+## ADR-008: Plain Partitioned Parquet for Silver/Gold (no Iceberg)
+
+**Status:** Accepted (decision 2026-08-29, spike 2.0; recorded 2026-09-07 —
+the Delta→replacement ADR scheduled for Phase 5.6)
+
+**Context:** ADR-002's Delta Lake choice died with the v1 purge. The v2
+redesign's storage spike (Plans 2.0, docs/spikes/03-storage-decision.md)
+compared Iceberg (Lakekeeper REST catalog) against plain partitioned
+Parquet for Silver/Gold. Workload facts decided it: one writer, one reader
+(DuckDB), ~100 KB batches — Iceberg's multi-writer ACID is unused, commit
+amplification is real (3–4 metadata file writes per commit), DuckDB's
+`iceberg_scan()` scans single-threaded (8–10× slower than `read_parquet`,
+open issue duckdb-iceberg#419), and Lakekeeper adds +2 operational
+components for zero consumers.
+
+**Decision:** Silver/Gold are plain hive-partitioned Parquet trees on
+MinIO — no table-format metadata, no catalog service. Silver objects under
+`silver/events/event_date=X/{batch_ts}-{md5[:8]}.parquet`; Gold facts under
+`gold/fact_events/event_date=X/`, dims at fixed current-state keys
+(`gold/dim_actor/current.parquet`, `gold/dim_geography/current.parquet`).
+The Parquet files carry no partition column — the `event_date=X` path
+segment is the partition, and reads use `hive_partitioning=true` (DuckDB).
+
+**Consequences:**
+
+- Reprocessing safety comes from the manifest pre-filters (ADR-009) +
+  content-identical overwrites, not a transaction log.
+- File-count hygiene is a maintenance job (2.5 `rewrite_data_files`), not
+  a metadata maintenance chain.
+- Spec rule 4 wording is object-existence-based, not commit-based:
+  `silverized` ⟺ the batch's Silver objects exist.
+- ADR-002's "Delta for all tables" is fully superseded; spike 2.0 report
+  is the evidence-of-record. Revisit Iceberg only if the Trino gate
+  (≥2 concurrent analysts) is ever met.
+
+---
+
+## ADR-009: Manifest = Checkpoint (Postgres, not table metadata)
+
+**Status:** Accepted (effective from the v2 build start 2026-08-27;
+recorded 2026-09-07 — the manifest-semantics ADR scheduled for Phase 5.6)
+
+**Context:** In v1, pipeline state lived in a Delta table with time-travel.
+In v2, ADR-008 removed the table format that carried state, and the v2
+pipeline needed a single state-advancement surface for downloads,
+replacement handling, and stage pre-filters (spec rules 2–4).
+
+**Decision:** `bronze_manifest` in Postgres is the checkpoint:
+
+- Unique key `(batch_ts, source_md5)`; every replacement inserts a new
+  revision row (md5 never UPDATE-ed in place), latest revision per
+  batch_ts is canonical. `gold_built → replacement_detected →
+  reprocess_required` is a first-class event, not an in-place edit.
+- All status changes go through `transition_status`, which enforces the
+  TRANSITIONS matrix (manifest.py); an illegal edge raises, never skips.
+- Spec rule 4 holds as an executable contract: status is committed only
+  AFTER the artifact exists/verifies (downloaded ⟺ verified Bronze object;
+  silverized ⟺ Silver objects exist; gold_built ⟺ Gold transaction done),
+  and task 1.7's `pipeline/invariants.py` checks it continuously.
+- Stage idempotency = manifest status pre-filters (`select_due_batches`,
+  status='downloaded'/'silverized' windowed selection) — re-running a
+  stage over an already-advanced window is a no-op.
+
+**Consequences:**
+
+- No separate checkpoint files anywhere; the manifest is the single source
+  of truth, queryable in the same Postgres as the Airflow metastore.
+- Replacement history is preserved forever, bounded by retention (90-day
+  Bronze window, spec rule 15) — reprocessing replays from Bronze.
+- DQ results ride on the manifest row (`dq_status` JSONB), metrics derive
+  from canonical rows, and alerting (task 5.1) reads the same canonical
+  CTE — one state surface, one semantic.
+
+---
+
 ## ADR-010: Quarantine Reinstated (Canonical Row Hash)
 
-**Status:** Accepted (2026-08-31; supersedes ADR-007; ADR-008/ADR-009 reserved for Phase 5.6)
+**Status:** Accepted (2026-08-31; supersedes ADR-007; ADR-008/ADR-009 recorded 2026-09-07, Phase 5.6)
 
 **Context:** ADR-007 dropped the quarantine table to cut ops surface. The v2 redesign
 reintroduced schema-drift batches (unknown column count — e.g. GDELT's 2026-08-29

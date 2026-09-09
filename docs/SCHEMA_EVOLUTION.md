@@ -9,9 +9,9 @@ GDELT schema has changed:
 | 1.0 | 26 | initial |
 | 2.0 | 57 | major rewrite |
 | 2.0 | 58 | added `CAMEOCode` |
-| 2.0 | 61 | current |
+| 2.0 | 61 | current (ADM2Code added to all 3 geo blocks — live files were already 61-col on 2026-08-13; the 2026-08-29 launch date in the original spike was wrong, boundary date unknown) |
 
-Hardcoded `EXPECTED_COLS=61`:
+Hardcoding a column count:
 - Drops rows if GDELT adds cols
 - Malforms rows if GDELT removes cols
 
@@ -19,53 +19,64 @@ Both = silent data quality failure.
 
 ## Detection
 
-`build/schemas/schema_detector.py` fingerprints by tab count:
+The v2 pipeline fingerprints by tab count on the raw TSV row:
 
-```python
-first_row = spark.read.text(path).first()[0]
-col_count = first_row.count("\t") + 1
+- registry `pipeline/registry.py`: `{58: v2_58cols, 61: v2_61cols}` — each entry a 58/61-column field spec.
+- Column count = tab count + 1 (GDELT TSV has no header).
+- Rows not matching the batch's detected count are bad rows → quarantine (canonical `_row_hash`, spec rule 10).
 
-registry = {57: v2_57, 58: v2_58, 61: v2_61}
-schema = registry.get(col_count, v2_61)  # default to current stable
-```
+## Handling unknown counts (automatic since task 3.5)
 
-Fallback to v2_61 if unknown. Drops rows with mismatched count, logs count + batch_ts.
+An unknown column count no longer guesses a schema. `silverize`:
+
+1. Quarantines the whole batch (row-for-row, `ON CONFLICT DO NOTHING` — reprocessing safe).
+2. Writes one `schema_drift_events` row `(batch_ts, column_count, known_counts, reason)`.
+3. Marks the manifest batch `failed` and the pipeline continues — next cycle does not touch it again until re-registered.
+
+The batch stays replayable: add the new count to `REGISTRY` in
+`pipeline/registry.py`, then re-run the stage.
 
 ## Registry
 
 ```
-build/schemas/
-├── __init__.py
-├── gdelt_events.py        # current 61-col StructType
-├── schema_versions.py     # all known versions by col count
-└── schema_detector.py     # fingerprint + match
+pipeline/registry.py     # REGISTRY: {58: v2_58cols, 61: v2_61cols}
 ```
 
-## Pinning
+## Column-type drift within one schema (fixed 2026-09-07)
 
-```bash
-# auto (default)
-spark-submit silver/ingest_silver.py
+Same column count, different Parquet types: pre-fix, untyped-override
+columns were inferred per batch by polars, so an all-numeric ADM2Code
+batch wrote Int64 Parquet and an alphanumeric one VARCHAR. Mixed types
+inside one `event_date` partition broke every whole-tree duckdb read
+(first-file schema wins; `'MI163'` → BIGINT cast failure — hit live in
+compaction, 2026-09-07).
 
-# explicit
-spark-submit silver/ingest_silver.py --schema-version v2_58cols
-```
+Fixed two ways:
+1. `registry.py` now types EVERY column (`_spec` mapping = numerics as
+   declared, everything else `Utf8`) — new Silver files are uniform.
+2. Every multi-file duckdb read (`gold`, `query`, `audit`, `silver`,
+   `maintenance`) reads with `union_by_name=true` — legacy mixed files
+   merge (string wins) instead of casting.
 
-## Runbook: GDELT releases new schema
+Legacy mixed files already in MinIO are handled by (2); no rewrite needed.
 
-1. Drop rate spikes in Airflow logs.
-2. `WARN: unknown_schema_cols=N` appears.
-3. Check [GDELT codebook](https://www.gdeltproject.org/data.html#docs) for change.
-4. Add new StructType to `gdelt_events.py`.
-5. Register col count in `schema_versions.py`.
-6. Replay affected batches: `make backfill START=<date> END=<date>`.
+## Operational signal
+
+`schema_drift_events` rows + the drop/quarantine metrics in
+`pipeline_metrics` (task 3.4) fire when GDELT releases a new schema:
+
+1. `pipeline_metrics` shows a quarantine/drift spike.
+2. Check [GDELT codebook](https://www.gdeltproject.org/data.html#docs) for the change.
+3. Add the new spec to `pipeline/registry.py`.
+4. Re-register affected batches (new md5 → new revision) and re-run download → silverize → gold.
 
 ## Why not external schema registry?
 
 | Option | Verdict |
 |--------|---------|
-| Delta schema enforcement | rejects whole batch on mismatch — too brittle |
+| Strict whole-batch rejection | drops good rows on any mismatch — too brittle |
 | Great Expectations | heavy dep, overkill for col-count check |
 | Glue / Unity Catalog | not in stack; adds infra for one check |
 
-Col-count fingerprint is local, fast, fails loud, gives ops signal (drop rate spike).
+Column-count fingerprint is local, fast, fails loud, and gives an ops signal
+(drift event + quarantine) — with the full raw rows preserved as evidence.

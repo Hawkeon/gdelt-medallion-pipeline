@@ -1,16 +1,16 @@
-# GDELT pipeline stack — Spark cluster + Airflow + Postgres.
+# GDELT v2 pipeline stack — Airflow + Postgres + MinIO.
 #
 # Services:
-#   spark-master        — Spark master, web UI on :8081
-#   spark-worker        — Spark executor (scale N via `make scale-workers N=N`)
 #   airflow-init        — one-shot: DB migrate + admin user
 #   airflow-webserver   — UI on :8080
-#   airflow-scheduler   — runs DAGs; submits jobs to spark-master via docker exec
+#   airflow-scheduler   — runs the v2 pipeline DAGs (snapshot collector 0.2a,
+#                         chunked download 1.5)
 #   gdetl-postgres      — pipeline state DB (bronze_manifest et al.), localhost:5432
 #   minio               — Bronze S3 target, localhost:9000 (console :9001)
 #   minio-init          — one-shot: bronze bucket + versioning + lifecycle rules
 #
-# For production: scale workers, remove docker.sock.
+# v2 stages (silverize / gold / maintenance) run as pure-Python pipeline
+# modules against postgres + minio — no Spark anywhere in the stack.
 
 services:
   gdetl-postgres:
@@ -36,61 +36,12 @@ services:
       - gdetl
     restart: unless-stopped
 
-  spark-master:
-    build:
-      context: .
-      dockerfile: Dockerfile.spark
-    image: gdetl-spark:latest
-    container_name: gdetl-spark-master
-    hostname: spark-master
-    working_dir: /opt/spark
-    command: >
-      /opt/spark/bin/spark-class
-      org.apache.spark.deploy.master.Master
-      --host 0.0.0.0 --port 7077 --webui-port 8080
-    environment:
-      SPARK_MASTER_HOST: spark-master
-      SPARK_MASTER_PORT: 7077
-      GDELT_DATA_BASE_PATH: /opt/spark/data
-    volumes:
-      - ./data:/opt/spark/data
-      - ./apps:/opt/spark/apps
-      - ./build:/opt/spark/build
-      - ./conf/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf
-    ports:
-      - "7077:7077"
-      - "8081:8080"
-    networks:
-      - gdetl
-
-  spark-worker:
-    image: gdetl-spark:latest
-    container_name: gdetl-spark-worker
-    hostname: spark-worker
-    depends_on:
-      - spark-master
-    command: >
-      /bin/bash -c "
-        exec /opt/spark/bin/spark-class
-        org.apache.spark.deploy.worker.Worker
-        spark://spark-master:7077
-      "
-    environment:
-      SPARK_WORKER_CORES: ${SPARK_WORKER_CORES:-2}
-      SPARK_WORKER_MEMORY: ${SPARK_WORKER_MEMORY:-4g}
-    volumes:
-      - ./data:/opt/spark/data
-    networks:
-      - gdetl
-
   airflow-init:
     build:
       context: .
       dockerfile: Dockerfile.airflow
     image: gdetl-airflow:latest
     container_name: gdetl-airflow-init
-    depends_on:
-      - spark-master
     environment: &airflow-common
       AIRFLOW__CORE__EXECUTOR: ${AIRFLOW_EXECUTOR:-LocalExecutor}
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
@@ -134,7 +85,6 @@ services:
     volumes:
       - ./dags:/opt/airflow/dags
       - ./pipeline:/opt/airflow/pipeline
-      - ./data:/opt/spark/data
     ports:
       - "${AIRFLOW_PORT:-8080}:8080"
     command: webserver
@@ -155,7 +105,6 @@ services:
     volumes:
       - ./dags:/opt/airflow/dags
       - ./pipeline:/opt/airflow/pipeline
-      - ./data:/opt/spark/data
       # Host has no docker daemon — mount the podman rootless socket instead.
       - /run/user/1000/podman/podman.sock:/var/run/docker.sock
     command: scheduler
@@ -220,7 +169,8 @@ services:
         done
         mc version enable gdetl/bronze
         mc ilm rule add --expire-days "1" --prefix "_pending/" gdetl/bronze
-        echo "minio-init: bronze bucket, versioning, _pending/ 24h lifecycle ready"
+        mc ilm rule add --expire-days "90" --prefix "batch_ts=" gdetl/bronze
+        echo "minio-init: bronze bucket, versioning, _pending/ 24h + raw-zip 90d lifecycle ready"
     networks:
       - gdetl
     restart: "no"

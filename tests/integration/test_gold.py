@@ -27,7 +27,9 @@ from pipeline.silver import run_silver
 
 ACCESS_KEY = "gdetl"
 SECRET_KEY = "gdetlsecret"
-BUCKET = "bronze"
+# Module-dedicated bucket: gold dims are global over the whole silver
+# tree in this bucket — foreign files' silver objects would add dim rows.
+BUCKET = "bronze-goldtest"
 
 # Aug 13 is unused by every other test file (checked 2026-08-30).
 # Fresh batch_ts per test: reusing one would create a second revision-1
@@ -121,6 +123,8 @@ def setup_silverized(conn, minio_client, batch_ts, rows, tmp_path) -> str:
 
 
 def gold_objects(minio_client, batch_ts, source_md5) -> list[str]:
+    # Batch-identity suffix matches fact files only — dims live under the
+    # fixed current.parquet keys.
     suffix = f"{batch_ts:%Y%m%d%H%M%S}-{source_md5[:8]}.parquet"
     return [
         o.object_name
@@ -139,12 +143,19 @@ def test_gold_build_creates_star_schema_and_marks_gold_built(
         outcome = gold_build(conn, minio_client, BUCKET, G_S1, source_md5, tmp_path)
         assert outcome == "gold_built"
         assert canonical_row(conn, G_S1)["status"] == "gold_built"
-    objs = gold_objects(minio_client, G_S1, source_md5)
-    assert len(objs) == 3  # dim_actor + dim_geography + fact_events
-    by_prefix = {o.split("/")[1]: o for o in objs}
-    assert "dim_actor" in by_prefix
-    assert "dim_geography" in by_prefix
-    assert by_prefix["fact_events"].startswith("gold/fact_events/event_date=2025-08-13/")
+    all_objs = {
+        o.object_name
+        for o in minio_client.list_objects(BUCKET, prefix="gold/", recursive=True)
+    }
+    # Dims are current-state tables under one fixed key — every build
+    # overwrites them, so a glob over dim_actor/* never multiplies rows.
+    assert "gold/dim_actor/current.parquet" in all_objs
+    assert "gold/dim_geography/current.parquet" in all_objs
+    fact_objs = [
+        o for o in gold_objects(minio_client, G_S1, source_md5)
+        if o.startswith("gold/fact_events/event_date=2025-08-13/")
+    ]
+    assert len(fact_objs) == 1  # fact keeps the per-batch identity filename
 
 
 def test_dim_key_uniqueness_and_fact_join(postgres, minio, tmp_path):

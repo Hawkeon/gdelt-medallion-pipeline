@@ -1,138 +1,104 @@
 # GDELT Data Engineering Pipeline
 
-End-to-end ETL for [GDELT Global Knowledge Graph](https://www.gdeltproject.org/) — 300M+ geopolitical events, updated every 15 min. Downloads raw feeds, cleans + types them, models into star schema. Analytics-ready Delta tables.
+End-to-end ETL for [GDELT Global Knowledge Graph](https://www.gdeltproject.org/) — 300M+ geopolitical events, updated every 15 min. Downloads raw feeds, cleans + types them, models into a star schema. Built on a pure-Python v2 pipeline (Polars / DuckDB / Postgres / MinIO); the former PySpark + Delta stack (v1) was removed 2026-09-07.
 
 ## Stack
 
 | Layer | Tool | Why |
 |-------|------|-----|
-| Compute | Apache Spark 3.5 (PySpark, local mode) | Single node, no cluster ops |
-| Storage | Delta Lake 3.2 | ACID upserts, time-travel, schema enforce |
-| Orchestration | Apache Airflow 2.8 | DAG scheduling + retries |
-| Metadata | SQLite (dev) / Postgres (prod) | Airflow metastore |
-| Runtime | Docker Compose | One-command stack |
-| Lang | Python 3.11 | PySpark, Airflow operators |
-
-**Cut from v1:** Trino, Superset, Spark history server, separate worker node, Airflow Postgres for dev, dual DAGs, quarantine layer, per-thread Spark sessions. Query Delta directly via Spark SQL or any Delta-compatible client (DuckDB, Athena).
+| Compute | Pure Python 3.12 (Polars, DuckDB, psycopg, aiohttp) | No cluster — single operator |
+| Storage | MinIO (S3-compatible), Parquet | Content-addressed Bronze zips, hive-partitioned Parquet trees |
+| Metadata | Postgres 16 | `bronze_manifest` state machine, snapshots, metrics, quarantine, alert dedup |
+| Orchestration | Apache Airflow 2.8 | v2 DAGs (snapshot collector, chunked download) |
+| Runtime | Docker Compose | One-command stack (airflow + postgres + minio) |
 
 ## Architecture
 
 ```
-GDELT masterfilelist.txt (15-min)
+GDELT masterfilelist.txt (15-min slots)
           │
           ▼
-┌──────────────────────┐
-│  BRONZE              │
-│  fetch_master_list   │
-│  download_batch      │
-│  manifest (Delta)    │
-│  data/bronze/        │
-└──────────────────────┘
-          │
+┌──────────────────────────────┐
+│  BRONZE  (MinIO, zips)       │
+│  slot scan → download worker │
+│  content-addressed keys      │
+│  manifest: Postgres state    │
+└──────────────────────────────┘
+          │  Polars: parse + cast + row-hash
           ▼
-┌──────────────────────┐
-│  SILVER              │
-│  parse + cast        │
-│  bad rows → drop     │
-│  delta merge (upsert)│
-│  data/silver/        │
-└──────────────────────┘
-          │
+┌──────────────────────────────┐
+│  SILVER  (MinIO, Parquet)    │
+│  schema registry 58/61 cols  │
+│  DQ checks → quarantine      │
+│  drift events on new schema  │
+└──────────────────────────────┘
+          │  DuckDB: star build
           ▼
-┌──────────────────────┐
-│  GOLD                │
-│  build_star_schema   │
-│  fact_events         │
-│  dim_actor           │
-│  dim_geography       │
-└──────────────────────┘
-
-Airflow DAG: bronze → silver → gold
-One parameterized DAG covers incremental + backfill.
+┌──────────────────────────────┐
+│  GOLD    (MinIO, Parquet)    │
+│  fact_events (event_date=X/) │
+│  dim_actor / dim_geography   │
+└──────────────────────────────┘
+          │  DuckDB read path
+          ▼
+       Analysts (mc mirror + duckdb SELECT — see docs/SETUP.md)
 ```
+
+Key contracts (full spec: [spec.md](spec.md), task plan: [Plans.md](Plans.md)):
+
+- One batch = one 15-min GDELT slot; manifest rows keyed `(batch_ts, source_md5)` with revision history — never mutate md5 in place.
+- Status transitions (`new → downloaded → silverized → gold_built → …`) commit only after the artifact exists; stage runs pre-filter on status, so reruns are no-ops (idempotency).
+- Unknown GDELT schema (column-count drift) → batch quarantined + `schema_drift_events` row + pipeline continues.
+- Gold dims are current-state tables under fixed keys; facts accumulate one file per batch under `event_date=` partitions.
 
 ## Quick Start
 
 ```bash
-# 1. Start stack
 cd spark_deployment
-cp .env.example .env
+cp .env.example .env        # docker compose + DAG env
 docker compose up -d --build
 
-# 2. Trigger backfill
-make backfill START=2026-01-01 END=2026-01-31
-
-# 3. Watch
-docker compose logs -f airflow-scheduler
+# Airflow UI:  http://localhost:8080 (admin/admin)
+# MinIO console: http://localhost:9001 (gdetl/gdetlsecret)
 ```
 
-Incremental runs every 15 min via Airflow schedule. No manual trigger needed.
+Airflow runs the scheduled v2 DAGs (snapshot collector every 15 min, chunked download). Silverize / gold / maintenance stages run manually as pipeline modules — see [docs/SETUP.md](docs/SETUP.md).
 
-## Access
-
-| Service | URL | Creds |
-|---------|-----|-------|
-| Airflow | http://localhost:8080 | admin / admin |
-
-Query data via Spark:
+## Test
 
 ```bash
-docker exec -it gdetl-spark-master pyspark
->>> spark.read.format("delta").load("/data/silver/events").show(5)
+python -m pytest            # 160+ tests, integration runs against testcontainers
+python -m pytest --cov=spark_deployment   # ≥ 80% required (90%+)
 ```
 
-Or with DuckDB (no Spark needed) — see [spark_deployment/README.md](spark_deployment/README.md).
+## Docs
+
+- [docs/SETUP.md](docs/SETUP.md) — install, run, read path
+- [docs/OPERATIONS.md](docs/OPERATIONS.md) — backfill, bulk ops, DR drill
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — design decisions (ADRs)
+- [docs/SCHEMA_EVOLUTION.md](docs/SCHEMA_EVOLUTION.md) — GDELT schema drift handling
+- [docs/spikes/](docs/spikes/) — measurement reports behind the redesign
+- [spec.md](spec.md) — v2 spec (rules, contracts)
+- [Plans.md](Plans.md) — task plan with evidence
 
 ## Layout
 
 ```
 spark_deployment/
-├── apps/              # PySpark entrypoints
-│   ├── bronze/        # ingest_bronze.py
-│   ├── silver/        # ingest_silver.py
-│   └── build_gold_star.py
-├── build/             # Core libs
-│   ├── assets/        # bronze/silver/gold transforms
-│   ├── io/            # Delta, checkpoint, manifest
-│   ├── schemas/       # GDELT StructTypes + detector
-│   └── utils/         # spark_session, config
-├── dags/              # single gdelt_pipeline.py
-├── data/              # bronze/, silver/, gold/
-├── docker-compose.yml # 2 services: spark, airflow
-├── Dockerfile.spark
+├── pipeline/           # v2 pipeline modules (fetcher, downloader, silverize,
+│                       #   gold, manifest, dq, audit, metrics, drift, alert,
+│                       #   query…)
+├── dags/               # Airflow DAGs (snapshot collector 0.2a, download 1.5)
+├── migrations/         # Postgres schema (manifest, snapshots, quarantine, …)
+├── docker-compose.yml  # airflow + postgres + minio
 ├── Dockerfile.airflow
-└── Makefile
+└── Makefile            # compose ops
 ```
-
-## Docs
-
-- [docs/SETUP.md](docs/SETUP.md) — install + run
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — design decisions
-- [docs/SCHEMA_EVOLUTION.md](docs/SCHEMA_EVOLUTION.md) — GDELT schema handling
-- [spark_deployment/README.md](spark_deployment/README.md) — deployment details
-
-## Why these cuts
-
-- **No Trino** — Delta queryable via Spark SQL, DuckDB, Athena. Extra hop = extra ops for no gain.
-- **No Superset** — query via Jupyter or DuckDB CLI. Add later if BI needed.
-- **No separate worker** — local mode on one box. Scale up = swap to `spark://master:7077`, no code change.
-- **No quarantine table** — bad rows dropped with reason logged. Full audit trail in manifest.
-- **One DAG** — parameterized. No code duplication.
-- **Single SparkSession per job** — threadpool removed. Parallelism = Spark partitions, not Python threads.
 
 ## Data Layers
 
 | Layer | Description |
 |-------|-------------|
-| **Bronze** | Raw GDELT CSV files, exactly as downloaded, with manifest tracking |
-| **Silver** | Schema-enforced, type-cast, deduplicated Delta tables with quarantine |
+| **Bronze** | Raw GDELT zips in MinIO, content-addressed, written once (versioned; ILM: `_pending/` 24 h, raw zips 90-day audit window) |
+| **Silver** | Typed Parquet, partitioned `event_date=X`, DQ-checked, quarantine for bad/unknown-schema rows |
 | **Gold** | Star schema — `fact_events`, `dim_actor`, `dim_geography` |
-
-## Key Features
-
-- **Parallel ingestion** — ThreadPoolExecutor for both Bronze (download) and Silver (processing)
-- **Schema evolution** — Auto-detects column count from CSV header and falls back gracefully
-- **Thread-safe checkpointing** — File locking prevents race conditions across workers
-- **Idempotent quarantine** — Bad records deduplicated by content hash; re-runs stay clean
-- **Time-travel ready** — Delta Lake retention enables point-in-time queries
-- **Docker-native** — Full stack in `docker compose`, no local Spark install needed

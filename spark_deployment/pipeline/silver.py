@@ -193,7 +193,7 @@ def fingerprint_parquet(work_dir) -> dict:
                count(DISTINCT "GlobalEventID") AS distinct_global_event_ids,
                sum("NumMentions")::BIGINT AS sum_num_mentions,
                max("batch_ts") AS max_batch_ts
-        FROM read_parquet(?, hive_partitioning = true)
+        FROM read_parquet(?, hive_partitioning = true, union_by_name = true)
         """,
         params=[glob],
     ).fetchone()

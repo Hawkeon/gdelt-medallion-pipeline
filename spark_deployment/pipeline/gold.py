@@ -1,11 +1,14 @@
 """Gold star schema builder (task 2.4): dim_actor / dim_geography (current-
 state, NOT SCD2) + fact_events from Silver Parquet, via DuckDB.
 
-Flow per batch: find this batch's Silver objects in MinIO (filename carries
-batch_ts + md5 prefix), fget them locally (keeping the event_date=X hive
-layout so the partition column survives), build the star with DuckDB SQL,
-upload gold/dim_actor/…, gold/dim_geography/…, gold/fact_events/
-event_date=X/…, then move the manifest row silverized -> gold_built.
+Windowed flow: fget ALL Silver objects locally once (keeping the
+event_date=X hive layout so the partition column survives), build the
+dims ONCE over the whole Silver tree into the fixed current-state keys
+gold/dim_actor/current.parquet + gold/dim_geography/current.parquet, then
+loop the window's batches — each batch's fact rows into
+gold/fact_events/event_date=X/{fname} via one DuckDB session — then move
+the manifest row silverized -> gold_built per batch. `gold_build` is the
+single-batch wrapper of the same path.
 
 Idempotency: `run_gold` selects only status='silverized' rows (pre-filter,
 same shape as silver), so reruns write nothing. A direct rebuild overwrites
@@ -17,6 +20,7 @@ empty fields as ''). Empty actors/geographies are NOT materialized in dims;
 fact rows LEFT JOIN them and get NULL FKs.
 """
 import logging
+import shutil
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -159,10 +163,13 @@ def gold_build(
     stage_root = Path(work_dir) / GOLD_STAGE_DIR
     try:
         with tempfile.TemporaryDirectory(dir=work_dir, prefix="gold-silver-") as tmp:
-            silver_dir = _fetch_silver_objects(
-                client, bucket, batch_ts, source_md5, Path(tmp)
+            # Dims are GLOBAL current-state: every build recomputes them over
+            # ALL Silver objects, so an earlier batch's dims are never dropped
+            # by a later batch's rebuild (2.4 multi-batch correctness).
+            silver_dir = _fetch_silver_tree(client, bucket, Path(tmp))
+            _build_star(
+                silver_dir, batch_ts, source_md5, stage_root, Path(work_dir)
             )
-            _build_star(silver_dir, batch_ts, source_md5, stage_root)
         _upload_gold(client, bucket, stage_root)
     except Exception as exc:  # silver object missing / duckdb failure / upload failure
         logger.warning("gold build failed for batch %s: %s", batch_ts, exc)
@@ -172,23 +179,18 @@ def gold_build(
     return OUTCOME_GOLD_BUILT
 
 
-def _fetch_silver_objects(
-    client, bucket, batch_ts, source_md5, dest: Path
-) -> Path:
-    """fget this batch's Silver parquet into dest, keeping hive dirs.
+def _fetch_silver_tree(client, bucket, dest: Path) -> Path:
+    """fget ALL Silver parquet into dest, keeping hive dirs.
 
     Silver files store no event_date column (partitioned out by polars);
     keeping the event_date=X directory layout lets duckdb recover it with
     hive_partitioning=true.
     """
-    suffix = f"{batch_ts:%Y%m%d%H%M%S}-{source_md5[:8]}.parquet"
     objects = [
         o.object_name
         for o in client.list_objects(bucket, prefix=f"{SILVER_PREFIX}/", recursive=True)
-        if o.object_name.endswith(suffix)
+        if o.object_name.endswith(".parquet")
     ]
-    if not objects:
-        raise ValueError(f"no silver objects for batch {batch_ts} md5 {source_md5[:8]}…")
     for key in objects:
         rel = Path(key[len(SILVER_PREFIX) + 1:])  # event_date=X/{fname}.parquet
         target = dest / rel
@@ -197,131 +199,196 @@ def _fetch_silver_objects(
     return dest
 
 
-def _build_star(silver_dir: Path, batch_ts: datetime, source_md5: str, stage_root: Path) -> None:
-    """DuckDB SQL: dims + fact from the batch's silver files, staged locally."""
-    import duckdb
+def _silver_glob(silver_dir: Path) -> str:
+    return str(silver_dir / "**" / "*.parquet")
 
-    fname = f"{batch_ts:%Y%m%d%H%M%S}-{source_md5[:8]}.parquet"
-    fact_dir = stage_root / "fact_events"
-    actor_file = stage_root / "dim_actor" / fname
-    geo_file = stage_root / "dim_geography" / fname
-    fact_dir.mkdir(parents=True, exist_ok=True)
-    actor_file.parent.mkdir(parents=True, exist_ok=True)
-    geo_file.parent.mkdir(parents=True, exist_ok=True)
 
-    silver_glob = str(silver_dir / "**" / "*.parquet")
-    con = duckdb.connect()
-    have = {
+def _sniff_columns(con, silver_glob: str) -> set[str]:
+    """Column names present in the silver schema (58 vs 61 cols)."""
+    return {
         r[0]
         for r in con.execute(
-            "SELECT * FROM read_parquet(?, hive_partitioning=true) LIMIT 0",
+            "SELECT * FROM read_parquet(?, hive_partitioning=true, union_by_name=true) LIMIT 0",
             [silver_glob],
         ).description
     }
+
+
+def _build_dims(con, silver_dir: Path, have: set[str]) -> None:
+    """Current-state dims over the WHOLE silver tree.
+
+    Identical for every batch in a window, so a windowed run builds them
+    once and reuses the in-memory tables for every batch's fact join.
+    """
+    silver_glob = _silver_glob(silver_dir)
+    con.execute(
+        f"""
+        CREATE TABLE dim_actor AS
+        WITH actors AS (
+            SELECT {_cols_sql(_ACTOR1_PAIRS, "src")} FROM
+                read_parquet(?, hive_partitioning=true, union_by_name=true) src
+            UNION ALL
+            SELECT {_cols_sql(_ACTOR2_PAIRS, "src")} FROM
+                read_parquet(?, hive_partitioning=true, union_by_name=true) src
+        )
+        SELECT {_hash_sql(_dim_cols(_ACTOR1_PAIRS), "actors")} AS actor_key,
+               actor_code, actor_name, actor_country_code,
+               actor_known_group_code, actor_ethnic_code,
+               actor_religion1_code, actor_religion2_code,
+               actor_type1_code, actor_type2_code, actor_type3_code
+        FROM actors
+        WHERE actor_code != '' OR actor_name != ''
+        GROUP BY ALL
+        """,
+        [silver_glob, silver_glob],
+    )
+    con.execute(
+        f"""
+        CREATE TABLE dim_geography AS
+        WITH geos AS (
+            SELECT {_geo_col_sql(_GEO1_PAIRS, "src", have)} FROM
+                read_parquet(?, hive_partitioning=true, union_by_name=true) src
+            UNION ALL
+            SELECT {_geo_col_sql(_GEO2_PAIRS, "src", have)} FROM
+                read_parquet(?, hive_partitioning=true, union_by_name=true) src
+            UNION ALL
+            SELECT {_geo_col_sql(_GEO3_PAIRS, "src", have)} FROM
+                read_parquet(?, hive_partitioning=true, union_by_name=true) src
+        )
+        SELECT {_geo_hash_sql(_GEO1_PAIRS, "geos", have, use_dst=True)} AS geo_key,
+               geo_type, geo_fullname, geo_country_code, geo_adm1_code,
+               geo_adm2_code, geo_lat, geo_long, geo_feature_id
+        FROM geos
+        WHERE geo_country_code != '' OR geo_fullname != ''
+        GROUP BY ALL
+        """,
+        [silver_glob, silver_glob, silver_glob],
+    )
+
+
+def _build_fact(
+    con,
+    silver_dir: Path,
+    have: set[str],
+    batch_ts: datetime,
+    source_md5: str,
+    stage_root: Path,
+    work_dir,
+) -> list[Path]:
+    """Stage one batch's fact rows into stage_root/fact_events.
+
+    Returns the newly staged file paths (caller uploads them). The fact
+    partition COPY goes to a fresh scratch dir — duckdb refuses a
+    PARTITION_BY COPY into a non-empty dir — then the partition files
+    move into the stage under the batch-identity filename, so two batches
+    landing in the same event_date partition never overwrite.
+    """
+    fname = f"{batch_ts:%Y%m%d%H%M%S}-{source_md5[:8]}.parquet"
+    batch_files = sorted(
+        p for p in Path(silver_dir).rglob("*.parquet") if p.name == fname
+    )
+    if not batch_files:
+        raise ValueError(f"no silver objects for batch {batch_ts} md5 {source_md5[:8]}…")
+    fact_dir = stage_root / "fact_events"
+    fact_dir.mkdir(parents=True, exist_ok=True)
+    con.execute("DROP TABLE IF EXISTS fact_events")
+    # Fact: event_date last — duckdb requires partition columns at the end.
+    con.execute(
+        f"""
+        CREATE TABLE fact_events AS
+        SELECT
+            s."GlobalEventID" AS global_event_id,
+            s."IsRootEvent" AS is_root_event,
+            s."EventCode" AS event_code,
+            s."EventBaseCode" AS event_base_code,
+            s."EventRootCode" AS event_root_code,
+            s."QuadClass" AS quad_class,
+            s."GoldsteinScale" AS goldstein_scale,
+            s."NumMentions" AS num_mentions,
+            s."NumSources" AS num_sources,
+            s."NumArticles" AS num_articles,
+            s."AvgTone" AS avg_tone,
+            a1.actor_key AS actor1_key,
+            a2.actor_key AS actor2_key,
+            g1.geo_key AS actor1_geo_key,
+            g2.geo_key AS actor2_geo_key,
+            g3.geo_key AS action_geo_key,
+            s."DATEADDED" AS date_added,
+            s."SOURCEURL" AS source_url,
+            s.batch_ts,
+            s.ingest_ts,
+            s._row_hash,
+            s.event_date
+        FROM read_parquet(?, hive_partitioning=true, union_by_name=true) s
+        LEFT JOIN dim_actor a1
+            ON {_hash_sql(_src_cols(_ACTOR1_PAIRS), "s")} = a1.actor_key
+        LEFT JOIN dim_actor a2
+            ON {_hash_sql(_src_cols(_ACTOR2_PAIRS), "s")} = a2.actor_key
+        LEFT JOIN dim_geography g1
+            ON {_geo_hash_sql(_GEO1_PAIRS, "s", have)} = g1.geo_key
+        LEFT JOIN dim_geography g2
+            ON {_geo_hash_sql(_GEO2_PAIRS, "s", have)} = g2.geo_key
+        LEFT JOIN dim_geography g3
+            ON {_geo_hash_sql(_GEO3_PAIRS, "s", have)} = g3.geo_key
+        """,
+        [str(Path(silver_dir) / f"**/{fname}")],
+    )
+    scratch = Path(tempfile.mkdtemp(dir=work_dir, prefix="gold-fact-"))
+    con.execute(
+        "COPY (SELECT * FROM fact_events) TO ? "
+        "(FORMAT PARQUET, PARTITION_BY (event_date), COMPRESSION ZSTD)",
+        [str(scratch)],
+    )
+    staged: list[Path] = []
+    for part in scratch.rglob("*.parquet"):
+        partition = part.parent.name  # event_date=YYYY-MM-DD
+        target_dir = fact_dir / partition
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / fname
+        part.rename(target)
+        staged.append(target)
+    shutil.rmtree(scratch, ignore_errors=True)  # empty partition dirs only
+    return staged
+
+
+def _build_star(
+    silver_dir: Path,
+    batch_ts: datetime,
+    source_md5: str,
+    stage_root: Path,
+    work_dir: Path,
+) -> None:
+    """Single-batch build (dims + fact) in a fresh DuckDB session."""
+    import duckdb
+
+    con = duckdb.connect()
     try:
-        con.execute(
-            f"""
-            CREATE TABLE dim_actor AS
-            WITH actors AS (
-                SELECT {_cols_sql(_ACTOR1_PAIRS, "src")} FROM
-                    read_parquet(?, hive_partitioning=true) src
-                UNION ALL
-                SELECT {_cols_sql(_ACTOR2_PAIRS, "src")} FROM
-                    read_parquet(?, hive_partitioning=true) src
-            )
-            SELECT {_hash_sql(_dim_cols(_ACTOR1_PAIRS), "actors")} AS actor_key,
-                   actor_code, actor_name, actor_country_code,
-                   actor_known_group_code, actor_ethnic_code,
-                   actor_religion1_code, actor_religion2_code,
-                   actor_type1_code, actor_type2_code, actor_type3_code
-            FROM actors
-            WHERE actor_code != '' OR actor_name != ''
-            GROUP BY ALL
-            """,
-            [silver_glob, silver_glob],
+        have = _sniff_columns(con, _silver_glob(silver_dir))
+        _build_dims(con, silver_dir, have)
+        _build_fact(
+            con, silver_dir, have, batch_ts, source_md5, stage_root, work_dir
         )
-        con.execute(
-            f"""
-            CREATE TABLE dim_geography AS
-            WITH geos AS (
-                SELECT {_geo_col_sql(_GEO1_PAIRS, "src", have)} FROM
-                    read_parquet(?, hive_partitioning=true) src
-                UNION ALL
-                SELECT {_geo_col_sql(_GEO2_PAIRS, "src", have)} FROM
-                    read_parquet(?, hive_partitioning=true) src
-                UNION ALL
-                SELECT {_geo_col_sql(_GEO3_PAIRS, "src", have)} FROM
-                    read_parquet(?, hive_partitioning=true) src
-            )
-            SELECT {_geo_hash_sql(_GEO1_PAIRS, "geos", have, use_dst=True)} AS geo_key,
-                   geo_type, geo_fullname, geo_country_code, geo_adm1_code,
-                   geo_adm2_code, geo_lat, geo_long, geo_feature_id
-            FROM geos
-            WHERE geo_country_code != '' OR geo_fullname != ''
-            GROUP BY ALL
-            """,
-            [silver_glob, silver_glob, silver_glob],
-        )
-        # Fact: event_date last — duckdb requires partition columns at the end.
-        con.execute(
-            f"""
-            CREATE TABLE fact_events AS
-            SELECT
-                s."GlobalEventID" AS global_event_id,
-                s."IsRootEvent" AS is_root_event,
-                s."EventCode" AS event_code,
-                s."EventBaseCode" AS event_base_code,
-                s."EventRootCode" AS event_root_code,
-                s."QuadClass" AS quad_class,
-                s."GoldsteinScale" AS goldstein_scale,
-                s."NumMentions" AS num_mentions,
-                s."NumSources" AS num_sources,
-                s."NumArticles" AS num_articles,
-                s."AvgTone" AS avg_tone,
-                a1.actor_key AS actor1_key,
-                a2.actor_key AS actor2_key,
-                g1.geo_key AS actor1_geo_key,
-                g2.geo_key AS actor2_geo_key,
-                g3.geo_key AS action_geo_key,
-                s."DATEADDED" AS date_added,
-                s."SOURCEURL" AS source_url,
-                s.batch_ts,
-                s.ingest_ts,
-                s._row_hash,
-                s.event_date
-            FROM read_parquet(?, hive_partitioning=true) s
-            LEFT JOIN dim_actor a1
-                ON {_hash_sql(_src_cols(_ACTOR1_PAIRS), "s")} = a1.actor_key
-            LEFT JOIN dim_actor a2
-                ON {_hash_sql(_src_cols(_ACTOR2_PAIRS), "s")} = a2.actor_key
-            LEFT JOIN dim_geography g1
-                ON {_geo_hash_sql(_GEO1_PAIRS, "s", have)} = g1.geo_key
-            LEFT JOIN dim_geography g2
-                ON {_geo_hash_sql(_GEO2_PAIRS, "s", have)} = g2.geo_key
-            LEFT JOIN dim_geography g3
-                ON {_geo_hash_sql(_GEO3_PAIRS, "s", have)} = g3.geo_key
-            """,
-            [silver_glob],
-        )
-        con.execute(
-            "COPY (SELECT * FROM dim_actor) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)",
-            [str(actor_file)],
-        )
-        con.execute(
-            "COPY (SELECT * FROM dim_geography) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)",
-            [str(geo_file)],
-        )
-        con.execute(
-            "COPY (SELECT * FROM fact_events) TO ? "
-            "(FORMAT PARQUET, PARTITION_BY (event_date), COMPRESSION ZSTD)",
-            [str(fact_dir)],
-        )
+        _stage_dims(con, stage_root)
     finally:
         con.close()
-    # Rename partition files so the key carries batch identity — two batches
-    # landing in the same event_date partition must never overwrite.
-    for staged in fact_dir.rglob("*.parquet"):
-        staged.rename(staged.parent / fname)
+
+
+def _stage_dims(con, stage_root: Path) -> None:
+    """Write both current-state dims to the stage (fixed current.parquet
+    keys — a per-batch filename would leave N dim files holding the FULL
+    current state, so glob readers would multiply counts per file)."""
+    actor_file = stage_root / "dim_actor" / "current.parquet"
+    geo_file = stage_root / "dim_geography" / "current.parquet"
+    actor_file.parent.mkdir(parents=True, exist_ok=True)
+    geo_file.parent.mkdir(parents=True, exist_ok=True)
+    con.execute(
+        "COPY (SELECT * FROM dim_actor) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)",
+        [str(actor_file)],
+    )
+    con.execute(
+        "COPY (SELECT * FROM dim_geography) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)",
+        [str(geo_file)],
+    )
 
 
 def _upload_gold(client, bucket, stage_root: Path) -> None:
@@ -339,14 +406,80 @@ def run_gold(
     since: datetime | None = None,
     until: datetime | None = None,
 ) -> dict[str, int]:
-    """Build gold for every pre-filter-selected batch; counts outcomes."""
+    """Windowed bulk gold build; counts outcomes.
+
+    The Silver tree is mirrored to the work dir ONCE and the dims are
+    built ONCE over it (they are global current-state, identical for
+    every batch in the window) — the per-batch work is then only this
+    batch's fact join + upload, instead of per-batch full-tree mirror +
+    full-stage upload (which degrades quadratically in batch count).
+    Each batch is its own try/except: a bad batch transitions failed and
+    the loop continues. Dims upload last, once — a crash mid-window
+    leaves DB rows silverized and the run resumable (pre-filter re-runs
+    everything not yet gold_built; identical dims/facts overwrite).
+    """
+    batches = select_goldable_batches(conn, since=since, until=until)
     counts: dict[str, int] = {OUTCOME_GOLD_BUILT: 0, OUTCOME_FAILED: 0}
-    for batch in select_goldable_batches(conn, since=since, until=until):
-        outcome = gold_build(
-            conn, client, bucket, batch["batch_ts"], batch["source_md5"], work_dir
-        )
-        counts[outcome] = counts.get(outcome, 0) + 1
+    if not batches:
+        return counts
+    stage_root = Path(work_dir) / GOLD_STAGE_DIR
+    import duckdb
+
+    with tempfile.TemporaryDirectory(dir=work_dir, prefix="gold-silver-") as tmp:
+        # Dims are GLOBAL current-state: computed over ALL Silver objects,
+        # so an earlier batch's dims are never dropped by a later batch's
+        # rebuild (2.4 multi-batch correctness).
+        silver_dir = _fetch_silver_tree(client, bucket, Path(tmp))
+        con = duckdb.connect()
+        try:
+            have = _sniff_columns(con, _silver_glob(silver_dir))
+            _build_dims(con, silver_dir, have)
+            for batch in batches:
+                try:
+                    staged = _build_fact(
+                        con,
+                        silver_dir,
+                        have,
+                        batch["batch_ts"],
+                        batch["source_md5"],
+                        stage_root,
+                        Path(work_dir),
+                    )
+                    _upload_fact_files(client, bucket, stage_root, staged)
+                    transition_status(
+                        conn, batch["batch_ts"], batch["source_md5"], OUTCOME_GOLD_BUILT
+                    )
+                    counts[OUTCOME_GOLD_BUILT] += 1
+                except Exception as exc:  # duckdb failure / upload failure
+                    logger.warning(
+                        "gold build failed for batch %s: %s", batch["batch_ts"], exc
+                    )
+                    transition_status(
+                        conn, batch["batch_ts"], batch["source_md5"], OUTCOME_FAILED
+                    )
+                    counts[OUTCOME_FAILED] += 1
+            # Dims land in the stage during the first batch — write them at
+            # the end so one windowed run uploads them exactly once.
+            if counts[OUTCOME_GOLD_BUILT]:
+                _stage_dims(con, stage_root)
+                _upload_dims(client, bucket, stage_root)
+        finally:
+            con.close()
     return counts
+
+
+def _upload_fact_files(client, bucket, stage_root: Path, staged: list[Path]) -> None:
+    """Upload only the new staged fact files (dims excluded — once, at end)."""
+    for path in staged:
+        key = f"{GOLD_PREFIX}/{path.relative_to(stage_root)}"
+        client.fput_object(bucket, key, str(path))
+
+
+def _upload_dims(client, bucket, stage_root: Path) -> None:
+    for rel in ("dim_actor/current.parquet", "dim_geography/current.parquet"):
+        client.fput_object(
+            bucket, f"{GOLD_PREFIX}/{rel}", str(stage_root / rel)
+        )
 
 
 def fingerprint_gold(work_dir) -> dict:
@@ -363,7 +496,7 @@ def fingerprint_gold(work_dir) -> dict:
         SELECT count(*) AS fact_row_count,
                count(DISTINCT global_event_id) AS distinct_global_event_ids,
                sum(num_mentions)::BIGINT AS sum_num_mentions
-        FROM read_parquet(?, hive_partitioning=true)
+        FROM read_parquet(?, hive_partitioning=true, union_by_name=true)
         """,
         params=[str(stage / "fact_events" / "**" / "*.parquet")],
     ).fetchone()

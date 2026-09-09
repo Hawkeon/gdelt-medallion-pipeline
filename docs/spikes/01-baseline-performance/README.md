@@ -1,5 +1,11 @@
 # Spike 0.1 — Baseline Performance: Current Pipeline Bottlenecks
 
+> Historical report (2026-08-26): measures the retired v1 PySpark + Delta
+> pipeline that motivated the v2 redesign. The v1 code it references
+> (`apps/`, `build/`) and the Spark bench scripts/JSON were purged with the
+> rest of v1 on 2026-09-07; the measurements quoted below remain
+> evidence-of-record for the download/append decisions.
+
 Date: 2026-08-26
 Task: Plans.md 0.1 — "Measure current bottleneck: download wall-clock for a 1-day
 backfill (current sequential loop), Silver MERGE vs APPEND cost"

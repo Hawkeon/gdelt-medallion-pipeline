@@ -1,22 +1,21 @@
 FROM apache/airflow:2.8.0-python3.11
 
-USER root
-
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends curl docker.io && \
-    rm -rf /var/lib/apt/lists/*
-
 USER airflow
 
 # apache/airflow image forbids pip as root — install as the airflow user.
+# Runtime deps mirror the v2 pipeline modules the DAGs import
+# (dags/gdelt_snapshot_dag.py, gdelt_download_dag.py): aiohttp/minio for
+# download, psycopg for the postgres manifest. polars/duckdb ready for the
+# silverize/gold stages once wired (2.x DAG wiring task).
 RUN pip install --no-cache-dir --user \
-    apache-airflow-providers-docker \
     apache-airflow-providers-postgres \
     psycopg2-binary \
-    delta-spark==3.2.0 \
+    "psycopg[binary]" \
     python-dotenv \
     aiohttp \
-    minio
+    minio \
+    polars \
+    duckdb
 
 ENV AIRFLOW__CORE__LOAD_EXAMPLES=False
 ENV AIRFLOW__CORE__EXECUTOR=LocalExecutor

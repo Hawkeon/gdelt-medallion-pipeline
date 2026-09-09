@@ -152,6 +152,129 @@ def test_rewrite_data_files_compacts_partition(postgres, minio, tmp_path):
     assert row[2] == "2025-08-12"  # partition column recovered from hive path
 
 
+def test_rewrite_compacts_mixed_adm2_types_in_one_partition(
+    postgres, minio, tmp_path
+):
+    """Live finding 2026-09-07 regression: pre-fix silverize inferred
+    untyped columns per batch, so an all-numeric ADM2Code batch wrote
+    Int64 Parquet and an alphanumeric one VARCHAR. duckdb takes the first
+    file's schema, so compaction of a mixed partition crashed casting
+    'MI163' -> BIGINT. union_by_name=true must merge instead.
+
+    Files simulate the legacy mix by hand (registry now types every
+    column): two 61-col batches in one event_date dir, Actor1Geo_ADM2Code
+    Int64 in the first (lexicographically first -> schema source) and
+    VARCHAR in the second.
+    """
+    import polars as pl
+    from pipeline.registry import REGISTRY
+
+    minio_client = client(minio)
+    make_bucket(minio_client)
+    partition = "silver/events/event_date=2025-08-11"
+    prefix_files = [
+        o.object_name
+        for o in minio_client.list_objects(BUCKET, prefix=f"{partition}/", recursive=False)
+    ]
+    for key in prefix_files:  # rerun-safe: drop leftovers from earlier runs
+        minio_client.remove_object(BUCKET, key)
+
+    spec61 = REGISTRY[61]
+    # Geo-block ADM2 columns: Actor1Geo_ADM2Code, Actor2Geo_ADM2Code,
+    # ActionGeo_ADM2Code (registry indices 39, 47, 55).
+    adm2_idxs = (39, 47, 55)
+    base = {
+        "GlobalEventID": "222200001", "Day": "20250811", "MonthYear": "202508",
+        "Year": "2025", "FractionDate": "2025.6178",
+        "Actor1Code": "BUS", "Actor1Name": "ACME", "Actor1CountryCode": "USA",
+        "Actor1KnownGroupCode": "", "Actor1EthnicCode": "",
+        "Actor1Religion1Code": "", "Actor1Religion2Code": "",
+        "Actor1Type1Code": "", "Actor1Type2Code": "", "Actor1Type3Code": "",
+        "Actor2Code": "", "Actor2Name": "", "Actor2CountryCode": "",
+        "Actor2KnownGroupCode": "", "Actor2EthnicCode": "",
+        "Actor2Religion1Code": "", "Actor2Religion2Code": "",
+        "Actor2Type1Code": "", "Actor2Type2Code": "", "Actor2Type3Code": "",
+        "IsRootEvent": "1", "EventCode": "010", "EventBaseCode": "010",
+        "EventRootCode": "01", "QuadClass": "1", "GoldsteinScale": "3.5",
+        "NumMentions": "5", "NumSources": "2", "NumArticles": "10",
+        "AvgTone": "1.5",
+        "Actor1Geo_Type": "1",
+        "Actor1Geo_FullName": "Washington, District of Columbia, United States",
+        "Actor1Geo_CountryCode": "US", "Actor1Geo_ADM1Code": "USDC",
+        "Actor1Geo_Lat": "38.895", "Actor1Geo_Long": "-77.036",
+        "Actor1Geo_FeatureID": "531871",
+        "Actor2Geo_Type": "1",
+        "Actor2Geo_FullName": "Washington, District of Columbia, United States",
+        "Actor2Geo_CountryCode": "US", "Actor2Geo_ADM1Code": "USDC",
+        "Actor2Geo_Lat": "38.895", "Actor2Geo_Long": "-77.036",
+        "Actor2Geo_FeatureID": "531871",
+        "ActionGeo_Type": "1",
+        "ActionGeo_FullName": "Washington, District of Columbia, United States",
+        "ActionGeo_CountryCode": "US", "ActionGeo_ADM1Code": "USDC",
+        "ActionGeo_Lat": "38.895", "ActionGeo_Long": "-77.036",
+        "ActionGeo_FeatureID": "531871",
+        "DATEADDED": "20260812004500", "SOURCEURL": "https://example.com/mix/1",
+    }
+    values = [str(base.get(name, "")) for name in spec61.column_names]
+
+    def put_batch(fname_prefix: str, adm2_override, values: list[str]):
+        body = "\t".join(values).encode()
+        df = pl.read_csv(
+            io.BytesIO(body + b"\n"),
+            separator="\t",
+            has_header=False,
+            new_columns=list(spec61.column_names),
+            schema_overrides={**spec61.mapping, **adm2_override},
+        )
+        local = tmp_path / f"{fname_prefix}.parquet"
+        df.write_parquet(local)
+        minio_client.fput_object(BUCKET, f"{partition}/{local.name}", str(local))
+
+    # File 1: lexicographically first — all-numeric ADM2 -> legacy Int64.
+    v1 = list(values)
+    v1[0] = "222200001"
+    v1[adm2_idxs[0]] = v1[adm2_idxs[1]] = v1[adm2_idxs[2]] = "9999"
+    put_batch("20260812004500-a1b2c3d4",
+              {"Actor1Geo_ADM2Code": pl.Int64}, v1)
+    # File 2: alphanumeric ADM2 ('MI163') -> legacy VARCHAR, same row count.
+    v2 = list(values)
+    v2[0] = "222200002"
+    v2[adm2_idxs[0]] = v2[adm2_idxs[1]] = v2[adm2_idxs[2]] = "MI163"
+    put_batch("20260812010000-e5f6a7b8",
+              {"Actor1Geo_ADM2Code": pl.Utf8}, v2)
+
+    result = rewrite_data_files(minio_client, BUCKET, tmp_path, *WINDOW)
+    assert result["partitions_compacted"] >= 1
+    after = partition_files(minio_client, partition)
+    assert len(after) == 1
+    assert after[0].rsplit("/", 1)[-1].startswith("compacted-")
+
+    fname = after[0].rsplit("/", 1)[-1]
+    verify = tmp_path / "verify-mixed" / "event_date=2025-08-11"
+    verify.mkdir(parents=True, exist_ok=True)
+    minio_client.fget_object(BUCKET, after[0], str(verify / fname))
+    with duckdb.connect() as con:
+        cols = {
+            r[0]: r[1]
+            for r in con.sql(
+                "DESCRIBE SELECT * FROM read_parquet(?, hive_partitioning=true)",
+                params=[str(tmp_path / "verify-mixed" / "**" / "*.parquet")],
+            ).fetchall()
+        }
+        assert cols["Actor1Geo_ADM2Code"] == "VARCHAR"  # string wins the merge
+        row = con.sql(
+            """
+            SELECT count(*), count(DISTINCT "GlobalEventID"),
+                   min("Actor1Geo_ADM2Code"), max("Actor1Geo_ADM2Code")
+            FROM read_parquet(?, hive_partitioning=true)
+            """,
+            params=[str(tmp_path / "verify-mixed" / "**" / "*.parquet")],
+        ).fetchone()
+    assert row[0] == 2
+    assert row[1] == 2
+    assert {row[2], row[3]} == {"9999", "MI163"}
+
+
 def test_expire_snapshots_removes_rows_beyond_retention(postgres):
     old = datetime.now(UTC) - timedelta(days=400)
     recent = datetime.now(UTC) - timedelta(days=1)

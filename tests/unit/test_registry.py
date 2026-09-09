@@ -1,10 +1,12 @@
 """SchemaRegistry tests (task 2.2): resolve by column count.
 
-Ground truth (spike 2026-08-29, real GDELT files):
-- 58 cols: GDELT 2.0 events 2013-04 .. 2026-08-28 (no ADM2Code in geo blocks)
-- 61 cols: current, from 2026-08-29 00:00 (ADM2Code added to Actor1/2/Action geo)
+Ground truth (spike 2026-08-29 + live sampling 2026-08-13..08-29):
+- 58 cols: GDELT 2.0 events (no ADM2Code in geo blocks) — legacy
+- 61 cols: current (ADM2Code added to Actor1/2/Action geo); live files
+  already 61-col at 2026-08-13, the spike's 08-29 launch date was wrong
 - 57 cols: never existed in the events export (old doc claim disproven by data)
 """
+import polars as pl
 import pytest
 from pipeline.registry import REGISTRY, UnknownSchema, resolve_schema
 
@@ -54,3 +56,18 @@ def test_spec_carries_mapping_and_parser_mode():
         # Numeric columns must be in the cast mapping.
         for col in ("GlobalEventID", "QuadClass", "NumMentions", "AvgTone"):
             assert col in spec.mapping
+
+
+def test_mapping_types_every_column():
+    # Live finding 2026-09-07: untyped-override columns were inferred per
+    # batch by polars — an all-numeric ADM2Code batch wrote Int64 Parquet,
+    # an alphanumeric one VARCHAR, and the mix broke whole-tree duckdb
+    # reads ('MI163' -> BIGINT cast failure). Every column must be typed.
+    for count in (58, 61):
+        spec = resolve_schema(count)
+        assert set(spec.mapping) == set(spec.column_names)
+        for col in ("Actor1Name", "SOURCEURL", "Day"):
+            assert col in spec.mapping  # string codes AND numerics explicit
+        assert spec.mapping["GlobalEventID"] == pl.Int64
+        if count == 61:  # 58-col legacy has no ADM2Code columns
+            assert spec.mapping["Actor1Geo_ADM2Code"] == pl.Utf8

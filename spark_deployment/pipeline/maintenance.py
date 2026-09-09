@@ -129,8 +129,10 @@ def _compact_dir(
             # Two steps: duckdb mis-binds parameters when read_parquet(?) is
             # nested directly inside a partitioned COPY TO ?.
             con.execute(
-                "CREATE TABLE merged AS SELECT * FROM read_parquet(?, hive_partitioning=?)",
-                [glob, hive],
+                "CREATE TABLE merged AS SELECT * FROM "
+                "read_parquet(?, hive_partitioning=?, union_by_name=?)",
+                [glob, hive, True],  # union: mixed Parquet schemas (58/61-col
+                # legacy + per-batch type inference) merge instead of casting
             )
             if hive:
                 con.execute(

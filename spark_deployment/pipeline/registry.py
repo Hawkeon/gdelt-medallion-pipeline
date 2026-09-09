@@ -5,8 +5,10 @@ callers. Ground truth from real GDELT files (spike 2026-08-29):
 
 - 58 cols: GDELT 2.0 events, 2013-04 .. 2026-08-28 (geo blocks have
   7 fields: Type, FullName, CountryCode, ADM1Code, Lat, Long, FeatureID)
-- 61 cols: current, from 2026-08-29 00:00 (ADM2Code inserted between
-  ADM1Code and Lat in Actor1Geo, Actor2Geo, ActionGeo)
+- 61 cols: current (ADM2Code inserted between ADM1Code and Lat in
+  Actor1Geo, Actor2Geo, ActionGeo). Live sampling 2026-08-13 .. 08-29
+  shows 61-col already at 08-13 — the spike's claimed 2026-08-29 launch
+  date was wrong; the 58/61 boundary date stays unknown.
 - 57 cols: does not exist in the events export — an old doc claim,
   disproven by sampling 2013-04 .. 2026-08 files. Resolves as unknown.
 
@@ -91,7 +93,15 @@ class UnknownSchema(Exception):
 
 
 def _spec(version: str, names: tuple[str, ...]) -> SchemaSpec:
-    mapping = {name: _NUMERIC_TYPES[name] for name in names if name in _NUMERIC_TYPES}
+    # EVERY column typed — numerics as declared, everything else Utf8.
+    # Untyped-override columns would be type-inferred per batch by
+    # polars (read_csv), so an all-numeric ADM2Code batch writes Int64
+    # Parquet and an alphanumeric one writes VARCHAR — mixed types in
+    # one event_date partition broke every whole-tree duckdb read
+    # (observed live 2026-09-07: 'MI163' -> BIGINT cast failure).
+    mapping = {
+        name: _NUMERIC_TYPES.get(name, pl.Utf8) for name in names
+    }
     return SchemaSpec(
         schema_version=version,
         column_count=len(names),
